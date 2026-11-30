@@ -6,7 +6,7 @@ import { registerSW } from 'virtual:pwa-register'
 import { usePortfolioStore } from './stores/portfolio'
 import { useSettingsStore } from './stores/settings'
 import { debounce } from './utils/debounce'
-import { APP_VERSION, BUILD_TIME } from 'virtual:build-info'
+import { APP_VERSION } from 'virtual:build-info'
 
 const route = useRoute()
 const router = useRouter()
@@ -133,8 +133,6 @@ watch(
     <div v-if="settings.syncConflict && online" class="conflict-bar" @click="goSettings">
       ⚠ 本地与云端在两边都有新改动，为避免误覆盖已暂停自动同步，点此选择方向
     </div>
-    <!-- 带上构建/启动时刻：dev 下版本号不会随 HMR 更新，只看 v1.8.1 分不清跑的是哪次启动 -->
-    <div class="ver-badge">v{{ APP_VERSION }} · {{ BUILD_TIME }}</div>
     <div class="page-wrap">
       <router-view />
     </div>
@@ -166,21 +164,6 @@ watch(
 </template>
 
 <style scoped>
-.ver-badge {
-  position: fixed;
-  right: 10px;
-  top: 6px;
-  z-index: 999;
-  font-size: 10px;
-  line-height: 1;
-  padding: 3px 7px;
-  border-radius: 10px;
-  color: rgba(0, 0, 0, 0.4);
-  background: rgba(255, 255, 255, 0.8);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
-  pointer-events: none;
-  user-select: none;
-}
 .offline-bar {
   position: fixed;
   top: 0;
@@ -207,12 +190,6 @@ watch(
   padding: calc(6px + env(safe-area-inset-top)) 10px 6px;
 }
 .has-offline-bar .conflict-bar {
-  top: calc(32px + env(safe-area-inset-top));
-}
-.has-conflict-bar .ver-badge {
-  top: calc(32px + env(safe-area-inset-top));
-}
-.has-offline-bar .ver-badge {
   top: calc(32px + env(safe-area-inset-top));
 }
 .splash-ver {
