@@ -18,9 +18,15 @@ const form = reactive({
   date: dayjs().format('YYYY-MM-DD'),
   feeRate: settings.fundFee.buy, // 申购费率（百分数，0.15 = 0.15%）
   broker: portfolio.defaultBroker || DEFAULT_BROKER,
+  purpose: '',
   // 关联扣款账户：打开 = 申购款从该券商账户现金扣除；关闭 = 钱从银行卡/理财通出，不动券商现金
   chargeCash: false
 })
+
+// 用途整批共用（一次批量申购通常是一个决策），可新建
+function syncPurposes(v) {
+  if (v && !settings.purposes.includes(v)) settings.savePurposes([...settings.purposes, v])
+}
 
 // 多行批量：一次申购一篮子基金
 const rows = ref([{ key: 1, code: '', name: '', amount: null }])
@@ -146,7 +152,7 @@ async function submit() {
         no_cash: form.chargeCash ? 0 : 1,
         note: p.pending ? `申购确认中：暂按 ${p.navDate} 净值 ${p.nav} 估算，请确认后核对份额` : '',
         tag: [],
-        purpose: '',
+        purpose: form.purpose || '',
         broker: form.broker || portfolio.defaultBroker || DEFAULT_BROKER
       })
       ok++
@@ -219,7 +225,24 @@ async function submit() {
         </div>
       </div>
 
-      <el-form-item label="资金账户" style="margin-top: 16px">
+      <el-form-item label="用途" style="margin-top: 16px">
+        <el-select
+          v-model="form.purpose"
+          filterable
+          allow-create
+          clearable
+          default-first-option
+          :reserve-keyword="false"
+          placeholder="未设置"
+          style="width: 100%"
+          @change="syncPurposes"
+        >
+          <el-option v-for="pp in settings.purposes" :key="pp" :label="pp" :value="pp" />
+        </el-select>
+        <div class="muted" style="margin-top: 4px">本批基金共用一个用途，如长期持有 / 定投 / 养老</div>
+      </el-form-item>
+
+      <el-form-item label="资金账户">
         <div class="row gap8" style="width: 100%">
           <el-select v-model="form.broker" style="flex: 1" :disabled="!form.chargeCash">
             <el-option v-for="b in portfolio.brokers" :key="b" :label="b" :value="b" />
