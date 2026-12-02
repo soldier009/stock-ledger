@@ -175,13 +175,13 @@ const typeOptions = computed(() => {
 // 新增时只提供分红 / 送股 / 配股：买入 / 卖出已改到股票详情页的「快捷交易」，
 // 建仓走「新增资产 › 股票」，避免同一个动作有两个入口、口径分散；
 // 编辑时不限制——所有类型都能改，由用户自己负责口径
-const baseTypeOptions = typeOptions.filter((o) => o.value !== 'buy' && o.value !== 'sell')
+const baseTypeOptions = computed(() => typeOptions.value.filter((o) => o.value !== 'buy' && o.value !== 'sell'))
 
 // 「新建仓」补录的记录恒定是买入：它天然绑定了一笔自动入金作为资金来源，
 // 改成卖出/分红会让这笔入金失去对应含义（成本、本金口径都会错），故禁止改类型
 const lockType = computed(() => !!props.trade && props.trade.origin === 'initial')
 const shownTypeOptions = computed(() =>
-  lockType.value ? typeOptions.value.filter((o) => o.value === 'buy') : props.trade ? typeOptions.value : baseTypeOptions
+  lockType.value ? typeOptions.value.filter((o) => o.value === 'buy') : props.trade ? typeOptions.value : baseTypeOptions.value
 )
 
 watch(
