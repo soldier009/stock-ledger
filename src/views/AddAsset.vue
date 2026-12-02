@@ -7,6 +7,7 @@ import { ArrowLeft } from '@element-plus/icons-vue'
 import { usePortfolioStore } from '../stores/portfolio'
 import { fmtMoney } from '../utils/format'
 import StockEntryForm from '../components/StockEntryForm.vue'
+import FundBatchForm from '../components/FundBatchForm.vue'
 
 const router = useRouter()
 const portfolio = usePortfolioStore()
@@ -66,6 +67,7 @@ function onStockSaved() {
     <div class="card tab-card">
       <el-radio-group v-model="tab" class="tab-group">
         <el-radio-button value="stock">股票</el-radio-button>
+        <el-radio-button value="fund">场外基金</el-radio-button>
         <el-radio-button value="cash">现金 / 券商账户</el-radio-button>
       </el-radio-group>
     </div>
@@ -73,6 +75,11 @@ function onStockSaved() {
     <!-- 股票：补录已有持仓，或关联券商的真实买入 -->
     <div v-if="tab === 'stock'" class="card form-card">
       <StockEntryForm @saved="onStockSaved" />
+    </div>
+
+    <!-- 场外基金：一篮子批量申购（标普/纳指等 QDII 定投场景） -->
+    <div v-else-if="tab === 'fund'" class="card form-card">
+      <FundBatchForm @saved="onStockSaved" />
     </div>
 
     <!-- 现金 / 券商账户：建账户并记一笔初始入金 -->

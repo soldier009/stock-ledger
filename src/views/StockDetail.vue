@@ -9,6 +9,7 @@ import { useSettingsStore } from '../stores/settings'
 import { computeAll } from '../services/calc'
 import { fmtMoney, fmtNum, fmtShares, fmtPct, pnlClass, marketLabel, parseTags, typeLabel, rateOf, assetClass, assetClassLabel, ASSET_CLASSES } from '../utils/format'
 import { calcBrokerFee } from '../utils/fee'
+import { resolveConfirmNav, subscribeSplit, redeemSplit } from '../services/fund'
 import { DEFAULT_BROKER } from '../constants'
 import TradeForm from '../components/TradeForm.vue'
 
@@ -187,7 +188,7 @@ async function removeStock() {
 
 async function delTrade(t) {
   try {
-    await ElMessageBox.confirm(`确定删除 ${t.date} 的「${typeLabel(t.type)}」记录？`, '删除确认', { type: 'warning' })
+    await ElMessageBox.confirm(`确定删除 ${t.date} 的「${typeLabel(t.type, market)}」记录？`, '删除确认', { type: 'warning' })
     await portfolio.deleteTrade(t.id)
     ElMessage.success('已删除')
   } catch {
@@ -229,16 +230,63 @@ const quotePrice = computed(() => (quote.value && quote.value.price) || 0)
 const effPrice = computed(() => Number(quick.price) || quotePrice.value || 0)
 const priceFromQuote = computed(() => !Number(quick.price) && quotePrice.value > 0)
 
-// 按金额买入时按现价折算股数：A股没有碎股取整，港美股保留 3 位
+// ===== 场外基金：申购/赎回按「确认净值」成交，走费率折算，不走券商佣金 =====
+const isFund = computed(() => market === 'O')
+const fundBuyRate = ref(settings.fundFee.buy) // 申购费率（百分数）
+const fundSellRate = ref(settings.fundFee.sell) // 赎回费率（百分数）
+const fundNav = reactive({ loading: false, pending: false, navDate: '' })
+
+// 申购/赎回日期变化 → 自动取该申请日对应的确认净值（节假日/QDII顺延天然兼容）
+watch(
+  () => [isFund.value, quick.date, quick.type],
+  async () => {
+    if (!isFund.value) return
+    if (quick.type !== 'buy' && quick.type !== 'sell') return
+    fundNav.loading = true
+    try {
+      const c = await resolveConfirmNav(code, quick.date)
+      quick.price = c.nav
+      fundNav.pending = !!c.pending
+      fundNav.navDate = c.date
+    } catch {
+      // 取不到历史净值（如货币基金）：保留手填
+      fundNav.pending = false
+    }
+    fundNav.loading = false
+  },
+  { immediate: true }
+)
+
+// 基金折算：申购按金额（外扣法），赎回按份额
+const fundSplit = computed(() => {
+  if (!isFund.value) return null
+  const nav = Number(quick.price) || quotePrice.value || 0
+  if (quick.type === 'buy') {
+    return { ...subscribeSplit(quick.amount, fundBuyRate.value, nav), nav, rate: fundBuyRate.value }
+  }
+  return { ...redeemSplit(quick.shares, fundSellRate.value, nav), nav, rate: fundSellRate.value }
+})
+
+// 基金申购固定按金额录入，赎回按份额：切到基金时锁成金额模式
+watch(isFund, (v) => {
+  if (v) quick.mode = 'amount'
+}, { immediate: true })
+
+// 按金额买入时按现价折算股数：A股没有碎股取整，港美股保留 3 位；基金份额 2 位
 const quickShares = computed(() => {
+  if (isFund.value) return fundSplit.value ? fundSplit.value.shares : 0
   if (quick.mode !== 'amount') return Number(quick.shares) || 0
   if (!effPrice.value) return 0
   const raw = (Number(quick.amount) || 0) / effPrice.value
   return market === 'A' ? Math.round(raw) : Math.round(raw * 1000) / 1000
 })
 const quickGross = computed(() => quickShares.value * effPrice.value)
-// 买入：应付总额（+费用）；卖出：实际到账（-费用-税）
+// 买入：应付总额（+费用）；卖出：实际到账（-费用-税）；基金申购实付=金额本身
 const quickTotal = computed(() => {
+  if (isFund.value && fundSplit.value) {
+    const f = fundSplit.value
+    return quick.type === 'buy' ? f.net + f.fee : f.net
+  }
   const fee = Number(quick.fee) || 0
   const tax = Number(quick.tax) || 0
   return quick.type === 'buy' ? quickGross.value + fee + tax : quickGross.value - fee - tax
@@ -248,7 +296,7 @@ const brokerBalance = computed(() => (portfolio.totals.brokerCash || {})[quick.b
 const cashShort = computed(() => quick.type === 'buy' && quickTotal.value > brokerBalance.value + 1e-6)
 const overSell = computed(() => quick.type === 'sell' && quickShares.value > (hold.value?.shares || 0) + 1e-6)
 const amountDisabled = computed(() => !effPrice.value)
-const sharePrecision = computed(() => (market === 'A' ? 0 : 3))
+const sharePrecision = computed(() => (market === 'A' ? 0 : market === 'O' ? 2 : 3))
 
 // 费用自动带出（与完整表单同一口径）：手续费按券商佣金率估算，A股卖出带印花税。
 // 手改过就不再覆盖 —— 券商可能还有过户费、平台费等，以手填为准
@@ -257,6 +305,8 @@ const quickTaxTouched = ref(false)
 watch(
   () => [quick.type, quick.broker, quickShares.value, effPrice.value],
   () => {
+    // 场外基金的费用由费率折算（申购费/赎回费），不走券商佣金
+    if (isFund.value) return
     const amt = quickShares.value * effPrice.value
     if (!quickFeeTouched.value) {
       const next = calcBrokerFee(amt, (portfolio.brokerFee || {})[quick.broker], assetTypeValue.value)
@@ -276,14 +326,25 @@ watch(
 const quickSubmitting = ref(false)
 async function submitQuick() {
   if (!quick.date) return ElMessage.warning('请选择日期')
-  if (quickShares.value <= 0) return ElMessage.warning(quick.mode === 'amount' ? '请输入买入金额' : '请输入数量')
-  if (!effPrice.value)
-    return ElMessage.warning(priceFromQuote.value ? '未能获取现价，请手填成交价' : '请输入成交价')
+  if (quickShares.value <= 0) {
+    return ElMessage.warning(
+      isFund.value ? (quick.type === 'buy' ? '请输入申购金额' : '请输入赎回份额') : quick.mode === 'amount' ? '请输入买入金额' : '请输入数量'
+    )
+  }
+  if (!effPrice.value) {
+    return ElMessage.warning(
+      isFund.value ? '未能获取确认净值，请手填净值' : priceFromQuote.value ? '未能获取现价，请手填成交价' : '请输入成交价'
+    )
+  }
   if (overSell.value) {
     return ElMessage.warning(`最多可卖 ${fmtShares(hold.value?.shares || 0, market)} 股，当前超出持仓`)
   }
   quickSubmitting.value = true
   try {
+    if (isFund.value) {
+      await settings.saveFundFee({ buy: Number(fundBuyRate.value) || 0, sell: Number(fundSellRate.value) || 0 })
+    }
+    const fee = isFund.value ? fundSplit.value.fee : Number(quick.fee) || 0
     await portfolio.addTrade({
       date: quick.date,
       market,
@@ -292,16 +353,20 @@ async function submitQuick() {
       type: quick.type,
       shares: quickShares.value,
       price: effPrice.value,
-      fee: Number(quick.fee) || 0,
+      fee,
       tax: Number(quick.tax) || 0,
       amount: 0,
       no_cash: quick.type === 'sell' && quick.noCash ? 1 : 0,
-      note: quick.note.trim(),
+      note:
+        (isFund.value && fundNav.pending ? '确认中：暂按 ' + fundNav.navDate + ' 净值估算，请确认后核对份额' : '') +
+        (quick.note.trim() ? (isFund.value && fundNav.pending ? '；' : '') + quick.note.trim() : ''),
       tag: [...tags.value],
       purpose: stock.value?.purpose || '',
       broker: quick.broker || broker.value
     })
-    ElMessage.success(quick.type === 'buy' ? '已记录买入' : '已记录卖出')
+    ElMessage.success(
+      isFund.value ? (quick.type === 'buy' ? '已记录申购' : '已记录赎回') : quick.type === 'buy' ? '已记录买入' : '已记录卖出'
+    )
     Object.assign(quick, { shares: null, amount: null, price: null, fee: 0, tax: 0, note: '', noCash: false })
   } finally {
     quickSubmitting.value = false
@@ -378,14 +443,14 @@ function syncPurposes(v) {
       <div class="section-title">当前持仓</div>
       <div class="row between">
         <div class="muted">持仓数量</div>
-        <div class="num">{{ fmtShares(hold.shares, market) }} 股</div>
+        <div class="num">{{ fmtShares(hold.shares, market) }}{{ isFund ? ' 份' : ' 股' }}</div>
       </div>
       <div class="row between">
         <div class="muted">成本价</div>
         <div class="num">{{ fmtNum(hold.avgCost, 3) }}</div>
       </div>
       <div class="row between">
-        <div class="muted">现价</div>
+        <div class="muted">{{ isFund ? '最新净值' : '现价' }}</div>
         <div class="num">{{ hold.hasQuote ? fmtNum(hold.price, 3) : fmtNum(hold.avgCost, 3) + '（无行情）' }}</div>
       </div>
       <div class="row between">
@@ -441,15 +506,18 @@ function syncPurposes(v) {
 
       <template v-if="quickOpen">
         <el-radio-group v-model="quick.type" class="seg-group" size="small">
-          <el-radio-button v-if="!ipoEntry" value="buy">买入</el-radio-button>
-          <el-radio-button value="sell">卖出</el-radio-button>
+          <el-radio-button v-if="!ipoEntry" value="buy">{{ isFund ? '申购' : '买入' }}</el-radio-button>
+          <el-radio-button value="sell">{{ isFund ? '赎回' : '卖出' }}</el-radio-button>
         </el-radio-group>
-        <el-radio-group v-model="quick.mode" class="seg-group" size="small" style="margin-top: 8px">
+        <el-radio-group v-if="!isFund" v-model="quick.mode" class="seg-group" size="small" style="margin-top: 8px">
           <el-radio-button value="shares">按份额</el-radio-button>
           <el-radio-button value="amount" :disabled="amountDisabled">按金额</el-radio-button>
         </el-radio-group>
-        <div v-if="quick.mode === 'amount' && amountDisabled" class="muted" style="margin-top: 4px">
+        <div v-if="!isFund && quick.mode === 'amount' && amountDisabled" class="muted" style="margin-top: 4px">
           未获取到现价，请手填成交价或改用「按份额」
+        </div>
+        <div v-if="isFund && fundNav.pending" class="muted" style="margin-top: 4px">
+          当日净值尚未公布：暂按 {{ fundNav.navDate }} 净值 {{ fmtNum(effPrice, 4) }} 估算，公布后请在交易记录中核对
         </div>
 
         <div class="q-grid">
@@ -465,15 +533,15 @@ function syncPurposes(v) {
             />
           </div>
           <div>
-            <div class="muted">{{ quick.mode === 'amount' ? '金额（元）' : '数量（股）' }}</div>
+            <div class="muted">{{ isFund ? (quick.type === 'buy' ? '申购金额（元）' : '赎回份额') : quick.mode === 'amount' ? '金额（元）' : '数量（股）' }}</div>
             <el-input-number
-              v-if="quick.mode === 'amount'"
+              v-if="isFund || quick.mode === 'amount'"
               v-model="quick.amount"
               :min="0"
               :precision="2"
               :controls="false"
               size="small"
-              placeholder="金额"
+              :placeholder="isFund ? '实付金额' : '金额'"
               style="width: 100%"
             />
             <el-input-number
@@ -488,7 +556,7 @@ function syncPurposes(v) {
             />
           </div>
           <div>
-            <div class="muted">成交价（留空用现价）</div>
+            <div class="muted">{{ isFund ? '确认净值' : '成交价（留空用现价）' }}</div>
             <el-input-number
               v-model="quick.price"
               :min="0"
@@ -499,14 +567,30 @@ function syncPurposes(v) {
               style="width: 100%"
             />
           </div>
-          <div>
-            <div class="muted">手续费</div>
-            <el-input-number v-model="quick.fee" :min="0" :precision="2" :controls="false" size="small" style="width: 100%" @change="quickFeeTouched = true" />
+          <div v-if="isFund">
+            <div class="muted">{{ quick.type === 'buy' ? '申购费率（%）' : '赎回费率（%）' }}</div>
+            <el-input-number
+              :model-value="quick.type === 'buy' ? fundBuyRate : fundSellRate"
+              :min="0"
+              :max="10"
+              :precision="3"
+              :step="0.05"
+              :controls="false"
+              size="small"
+              style="width: 100%"
+              @update:model-value="(v) => (quick.type === 'buy' ? (fundBuyRate = v) : (fundSellRate = v))"
+            />
           </div>
-          <div>
-            <div class="muted">税费</div>
-            <el-input-number v-model="quick.tax" :min="0" :precision="2" :controls="false" size="small" style="width: 100%" @change="quickTaxTouched = true" />
-          </div>
+          <template v-else>
+            <div>
+              <div class="muted">手续费</div>
+              <el-input-number v-model="quick.fee" :min="0" :precision="2" :controls="false" size="small" style="width: 100%" @change="quickFeeTouched = true" />
+            </div>
+            <div>
+              <div class="muted">税费</div>
+              <el-input-number v-model="quick.tax" :min="0" :precision="2" :controls="false" size="small" style="width: 100%" @change="quickTaxTouched = true" />
+            </div>
+          </template>
           <div>
             <div class="muted">{{ quick.type === 'buy' ? '扣款账户' : '到账账户' }}</div>
             <el-select v-model="quick.broker" size="small" style="width: 100%" :disabled="quick.type === 'sell' && quick.noCash">
@@ -526,7 +610,14 @@ function syncPurposes(v) {
           </div>
         </div>
 
-        <div v-if="quickGross > 0" class="q-preview num">
+        <div v-if="isFund && fundSplit && fundSplit.nav > 0" class="q-preview num">
+          {{ fmtShares(fundSplit.shares, market) }} 份 × {{ fmtNum(fundSplit.nav, 4) }} ＝
+          <b>{{ quick.type === 'buy' ? '应付 ' + fmtMoney(fundSplit.net + fundSplit.fee, 2) : '到账 ' + fmtMoney(fundSplit.net, 2) }}</b>
+          <span class="muted">
+            （{{ quick.type === 'buy' ? '含申购费' : '已扣赎回费' }} {{ fmtMoney(fundSplit.fee, 2) }}{{ fundNav.pending ? ' · 确认中' : '' }}）
+          </span>
+        </div>
+        <div v-else-if="quickGross > 0" class="q-preview num">
           <span v-if="quick.mode === 'amount'">约 </span>
           {{ fmtShares(quickShares, market) }} 股 × {{ fmtNum(effPrice, 3) }} ＝
           <b>{{ quick.type === 'buy' ? '应付' : '到账' }} {{ fmtMoney(quickTotal, 2) }}</b>
@@ -548,7 +639,7 @@ function syncPurposes(v) {
           :disabled="overSell"
           @click="submitQuick"
         >
-          保存{{ quick.type === 'buy' ? '买入' : '卖出' }}记录
+          保存{{ isFund ? (quick.type === 'buy' ? '申购' : '赎回') : quick.type === 'buy' ? '买入' : '卖出' }}记录
         </el-button>
         <div class="muted" style="text-align: center; margin-top: 6px">
           分红 / 送股 / 配股请在下方「分红 / 送股 / 配股」区添加
@@ -578,7 +669,7 @@ function syncPurposes(v) {
         <div v-for="t in incomeRows" :key="t.id" class="card trade-item">
           <div class="row between">
             <div class="row gap8">
-              <span class="type-badge" :class="typeClass(t)">{{ typeLabel(t.type) }}</span>
+              <span class="type-badge" :class="typeClass(t)">{{ typeLabel(t.type, market) }}</span>
               <span class="muted">{{ t.date }}</span>
             </div>
             <div class="row gap8">
@@ -617,7 +708,7 @@ function syncPurposes(v) {
         <div v-for="t in tradeRows" :key="t.id" class="card trade-item">
           <div class="row between">
             <div class="row gap8">
-              <span class="type-badge" :class="typeClass(t)">{{ typeLabel(t.type) }}</span>
+              <span class="type-badge" :class="typeClass(t)">{{ typeLabel(t.type, market) }}</span>
               <span class="muted">{{ t.date }}</span>
             </div>
             <div class="row gap8">
@@ -633,7 +724,7 @@ function syncPurposes(v) {
               送股 {{ fmtShares(t.shares, market) }} 股
             </template>
             <template v-else>
-              {{ fmtShares(t.shares, market) }} 股 × {{ fmtNum(t.price, 3) }}
+              {{ fmtShares(t.shares, market) }}{{ isFund ? ' 份' : ' 股' }} × {{ fmtNum(t.price, 4) }}
               <span v-if="t.fee || t.tax">
                 （费 ¥{{ fmtNum(t.fee, 2) }} · 税 ¥{{ fmtNum(t.tax, 2) }}）
               </span>

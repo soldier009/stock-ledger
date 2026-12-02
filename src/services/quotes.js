@@ -1,4 +1,5 @@
 import { loadScript } from '../utils/jsonp'
+import { fetchFundInfo } from './fund'
 
 const GTIMG = 'https://qt.gtimg.cn/q='
 const YAHOO = 'https://query1.finance.yahoo.com/v8/finance/chart/'
@@ -107,15 +108,36 @@ async function fetchYahoo(items) {
 
 /**
  * 批量获取行情
- * A股/港股走腾讯（实时），美股走雅虎（失败时回退腾讯 gb_）
+ * A股/港股走腾讯（实时），美股走雅虎（失败时回退腾讯 gb_），
+ * 场外基金走天天基金（最新净值，key 约定与股票一致：price = 单位净值）
  * @returns {Record<string, object>} key = `${market}:${code}`
  */
 export async function fetchQuotes(items) {
   const us = items.filter((s) => s.market === 'US')
-  const other = items.filter((s) => s.market !== 'US')
+  const otc = items.filter((s) => s.market === 'O')
+  const other = items.filter((s) => s.market !== 'US' && s.market !== 'O')
   const out = {}
   const [ot, uq] = await Promise.all([fetchTencent(other), fetchYahoo(us)])
   Object.assign(out, ot, uq)
+
+  // 场外基金：净值接口按代码批量取；名字也顺带带回（表单自动补全依赖它）
+  const infos = await fetchFundInfo(otc.map((s) => s.code))
+  for (const s of otc) {
+    const f = infos[String(s.code).trim()]
+    if (f && f.nav) {
+      const prev = f.chgPct ? f.nav / (1 + f.chgPct / 100) : null
+      out[s.market + ':' + s.code] = {
+        name: f.name,
+        price: f.nav,
+        accNav: f.accNav,
+        prevClose: prev,
+        changePct: f.chgPct,
+        navDate: f.date,
+        time: f.date || '',
+        hasQuote: true
+      }
+    }
+  }
 
   // 美股雅虎失败的回退腾讯
   const usMissing = us.filter((s) => !out[s.market + ':' + s.code])

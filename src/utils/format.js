@@ -27,14 +27,13 @@ export function fmtNum(v, digits = 2) {
 }
 
 /**
- * 股数格式化：A股没有碎股，按整数显示；港股/美股可能有碎股，最多 3 位小数
- * @param {number|string} v
- * @param {string} [market] 'A' | 'HK' | 'US'，缺省按有碎股处理
+ * 份额格式化：A股按整数；港股/美股可能有碎股，最多 3 位小数；
+ * 场外基金份额固定 2 位小数（基金行业按 0.01 份截断）
  */
 export function fmtShares(v, market) {
   if (v === null || v === undefined || Number.isNaN(Number(v))) return '—'
   const n = Number(v)
-  const digits = market === 'A' ? 0 : 3
+  const digits = market === 'A' ? 0 : market === 'O' ? 2 : 3
   return n.toLocaleString('zh-CN', { maximumFractionDigits: digits })
 }
 
@@ -67,10 +66,10 @@ export function rateOf(market, rates) {
   return 1
 }
 
-export function typeLabel(t) {
+export function typeLabel(t, market) {
   const map = {
-    buy: '买入',
-    sell: '卖出',
+    buy: market === 'O' ? '申购' : '买入',
+    sell: market === 'O' ? '赎回' : '卖出',
     div: '分红',
     gift: '送股',
     rights: '配股',
@@ -80,7 +79,7 @@ export function typeLabel(t) {
 }
 
 export function marketLabel(m) {
-  return { A: 'A股', HK: '港股', US: '美股' }[m] || m
+  return { A: 'A股', HK: '港股', US: '美股', O: '场外基金' }[m] || m
 }
 
 // 资产二级分类：股票 / 基金 / 可转债（可转债单列）
@@ -101,6 +100,7 @@ export function assetClassLabel(t) {
  */
 export function guessAssetClass(market, code) {
   const c = String(code || '').trim()
+  if (market === 'O') return 'fund'
   if (market !== 'A') return 'stock'
   if (/^1[12]/.test(c)) return 'bond'
   if (/^5/.test(c) || /^1[56]/.test(c)) return 'fund'

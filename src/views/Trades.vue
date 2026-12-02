@@ -199,7 +199,7 @@ function openAdd() {
 
 async function delTrade(t) {
   try {
-    await ElMessageBox.confirm(`确定删除 ${t.name || t.code} 的「${typeLabel(t.type)}」记录？`, '删除确认', { type: 'warning' })
+    await ElMessageBox.confirm(`确定删除 ${t.name || t.code} 的「${typeLabel(t.type, t.market)}」记录？`, '删除确认', { type: 'warning' })
     await portfolio.deleteTrade(t.id)
     ElMessage.success('已删除')
   } catch {
@@ -315,7 +315,7 @@ async function delCash(c) {
         <div v-for="t in g.items" :key="t.id" class="trade-item card">
           <div class="row between">
             <div class="row gap8 flex1" style="min-width: 0">
-              <span class="type-badge" :class="typeClass(t)">{{ typeLabel(t.type) }}</span>
+              <span class="type-badge" :class="typeClass(t)">{{ typeLabel(t.type, t.market) }}</span>
               <span class="t-name" @click="router.push(`/stock/${t.market}/${t.code}`)">{{ t.name || t.code }}</span>
               <el-tag size="small" effect="plain" type="success">{{ marketLabel(t.market) }}</el-tag>
               <el-tag v-if="t.broker" size="small" effect="plain" type="warning">{{ t.broker }}</el-tag>
@@ -334,7 +334,7 @@ async function delCash(c) {
                 送股 {{ fmtShares(t.shares, t.market) }} 股
               </template>
               <template v-else>
-                {{ t.code }} · {{ fmtShares(t.shares, t.market) }} 股 × {{ fmtNum(t.price, 3) }}
+                {{ t.code }} · {{ fmtShares(t.shares, t.market) }}{{ t.market === 'O' ? ' 份' : ' 股' }} × {{ fmtNum(t.price, t.market === 'O' ? 4 : 3) }}
                 <span v-if="t.fee || t.tax" class="muted">
                   （费 ¥{{ fmtNum(t.fee, 2) }} · 税 ¥{{ fmtNum(t.tax, 2) }}）
                 </span>

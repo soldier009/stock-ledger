@@ -46,6 +46,8 @@ export const useSettingsStore = defineStore('settings', {
     itick: { token: '' },
     rates: { usd: 7.2, hkd: 0.92, auto: true },
     stampTaxRate: 0.0005,
+    // 场外基金申赎费率（百分数）：申购如 0.15 = 0.15%（一折常见值），赎回按持有天数分档，默认 0
+    fundFee: { buy: 0.15, sell: 0 },
     refreshMinutes: 10,
     tags: [],
     // 用途标签：与资产类别标签并列，每只股票只能选一个；未填归为「未设置」
@@ -76,6 +78,7 @@ export const useSettingsStore = defineStore('settings', {
       const github = getSetting('github')
       const rates = getSetting('rates')
       const stampTaxRate = getSetting('stampTaxRate')
+      const fundFee = getSetting('fundFee')
       const refreshMinutes = getSetting('refreshMinutes')
       const tags = getSetting('tags')
       const purposes = getSetting('purposes', null)
@@ -86,6 +89,7 @@ export const useSettingsStore = defineStore('settings', {
       if (itick) this.itick = { ...this.itick, ...itick }
       if (rates) this.rates = { ...this.rates, ...rates }
       if (stampTaxRate != null) this.stampTaxRate = stampTaxRate
+      if (fundFee) this.fundFee = { ...this.fundFee, ...fundFee }
       if (refreshMinutes != null) this.refreshMinutes = refreshMinutes
       if (Array.isArray(tags)) this.tags = tags
       // purposes 为 null 表示从未存过（首次升级），保留预设；存过则尊重用户改动（含删空）
@@ -137,6 +141,12 @@ export const useSettingsStore = defineStore('settings', {
     async saveStampTaxRate(v) {
       this.stampTaxRate = v
       setSetting('stampTaxRate', v)
+      markDirty()
+      await persist()
+    },
+    async saveFundFee(patch = {}) {
+      this.fundFee = { ...this.fundFee, ...patch }
+      setSetting('fundFee', this.fundFee)
       markDirty()
       await persist()
     },

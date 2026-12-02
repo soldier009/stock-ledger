@@ -5,6 +5,7 @@ import dayjs from 'dayjs'
 import { usePortfolioStore } from '../stores/portfolio'
 import { useSettingsStore } from '../stores/settings'
 import { lookupQuote } from '../services/quotes'
+import { searchFunds } from '../services/fund'
 import { fmtNum, fmtMoney, assetClass } from '../utils/format'
 import { calcBrokerFee } from '../utils/fee'
 import { DEFAULT_BROKER } from '../constants'
@@ -83,8 +84,25 @@ function syncPurposes(v) {
   if (v && !settings.purposes.includes(v)) settings.savePurposes([...settings.purposes, v])
 }
 
-// A股没有碎股：数量输入精度按市场切换（港股/美股保留 3 位小数）
-const sharePrecision = computed(() => (form.market === 'A' ? 0 : 3))
+// A股没有碎股：数量输入精度按市场切换（港股/美股 3 位；场外基金份额固定 2 位）
+const sharePrecision = computed(() => (form.market === 'A' ? 0 : form.market === 'O' ? 2 : 3))
+
+// 场外基金：按名称/代码/拼音搜索选基金（选中后带出代码与名称，净值由 lookup 取）
+const searchCache = ref({})
+async function querySearch(kw, cb) {
+  const k = String(kw || '').trim()
+  if (!k) return cb([])
+  if (searchCache.value[k]) return cb(searchCache.value[k])
+  const list = await searchFunds(k)
+  const mapped = list.map((f) => ({ value: `${f.name}（${f.code}）`, code: f.code, name: f.name }))
+  searchCache.value = { ...searchCache.value, [k]: mapped }
+  cb(mapped)
+}
+function pickFund(item) {
+  form.code = item.code
+  form.name = item.name
+  lookup()
+}
 
 // 含费总成本：费用与数量×价格一样计入成本与本金
 const totalCost = computed(
@@ -209,6 +227,7 @@ defineExpose({ submit, reset, submitting })
             <el-option label="A股" value="A" />
             <el-option label="港股" value="HK" />
             <el-option label="美股" value="US" />
+            <el-option label="场外基金" value="O" />
           </el-select>
         </el-form-item>
         <el-form-item :label="form.linkCash ? '买入日期' : '建仓日期'" class="flex1">
@@ -217,7 +236,18 @@ defineExpose({ submit, reset, submitting })
       </div>
 
       <el-form-item label="证券代码">
-        <div class="row gap8" style="width: 100%">
+        <div v-if="form.market === 'O'" class="row gap8" style="width: 100%">
+          <el-autocomplete
+            v-model="form.code"
+            :fetch-suggestions="querySearch"
+            placeholder="搜基金名/代码，如：纳指"
+            :trigger-on-focus="false"
+            :debounce="400"
+            style="width: 100%"
+            @select="pickFund"
+          />
+        </div>
+        <div v-else class="row gap8" style="width: 100%">
           <el-input
             v-model="form.code"
             placeholder="股票:600519 / ETF:510300 / 港股:00700 / 美股:AAPL"
@@ -225,9 +255,11 @@ defineExpose({ submit, reset, submitting })
           />
           <el-button @click="lookup">查询</el-button>
         </div>
-        <div class="muted" style="margin-top: 4px">输入代码后自动获取名称（需联网），支持股票、场内基金(ETF/LOF)、可转债</div>
+        <div class="muted" style="margin-top: 4px">
+          {{ form.market === 'O' ? '选中或输入 6 位基金代码后自动带出名称与最新净值；一篮子申购请用「新增资产 › 场外基金」的批量申购' : '输入代码后自动获取名称（需联网），支持股票、场内基金(ETF/LOF)、可转债' }}
+        </div>
         <div v-if="lastPrice" class="muted" style="margin-top: 4px">
-          当前价 ¥{{ fmtNum(lastPrice, 3) }}（仅供参考；{{ form.linkCash ? '实际成交价请按成交单填写' : '历史成本价请按你的实际买入均价填写' }}）
+          {{ form.market === 'O' ? `最新净值 ${fmtNum(lastPrice, 4)}（仅供参考）` : `当前价 ¥${fmtNum(lastPrice, 3)}（仅供参考；${form.linkCash ? '实际成交价请按成交单填写' : '历史成本价请按你的实际买入均价填写'}）` }}
         </div>
         <div v-if="lookupError" class="lookup-error">{{ lookupError }}</div>
       </el-form-item>
@@ -271,17 +303,17 @@ defineExpose({ submit, reset, submitting })
       </el-form-item>
 
       <div class="row gap8">
-        <el-form-item label="持仓数量" class="flex1">
-          <el-input-number v-model="form.shares" :min="0" :precision="sharePrecision" :controls="false" placeholder="股数" style="width: 100%" />
+        <el-form-item :label="form.market === 'O' ? '持仓份额' : '持仓数量'" class="flex1">
+          <el-input-number v-model="form.shares" :min="0" :precision="sharePrecision" :controls="false" :placeholder="form.market === 'O' ? '份额' : '股数'" style="width: 100%" />
         </el-form-item>
-        <el-form-item :label="form.linkCash ? '买入价格（元）' : '历史成本价（元）'" class="flex1">
-          <el-input-number v-model="form.costPrice" :min="0" :precision="4" :controls="false" :placeholder="form.linkCash ? '成交价' : '买入均价（不含费用）'" style="width: 100%" />
+        <el-form-item :label="form.market === 'O' ? '单位净值（确认日）' : form.linkCash ? '买入价格（元）' : '历史成本价（元）'" class="flex1">
+          <el-input-number v-model="form.costPrice" :min="0" :precision="4" :controls="false" :placeholder="form.market === 'O' ? '成交净值' : form.linkCash ? '成交价' : '买入均价（不含费用）'" style="width: 100%" />
         </el-form-item>
       </div>
 
-      <el-form-item label="手续费（元）">
+      <el-form-item :label="form.market === 'O' ? '申购费（元）' : '手续费（元）'">
         <el-input-number v-model="form.fee" :min="0" :precision="2" :controls="false" placeholder="佣金等，可选" style="width: 100%" @change="feeTouched = true" />
-        <div class="muted" style="margin-top: 4px">计入成本与本金，留空则为 0；关联扣款时按券商佣金自动带出</div>
+        <div class="muted" style="margin-top: 4px">计入成本与本金，留空则为 0；{{ form.market === 'O' ? '申购费 = 实付金额 − 净申购金额（费率见批量申购页）' : '关联扣款时按券商佣金自动带出' }}</div>
       </el-form-item>
 
       <el-form-item label="所属券商">

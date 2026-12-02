@@ -22,7 +22,7 @@ export function buildReportData(store) {
     市场: marketLabel(t.market),
     代码: t.code,
     名称: t.name,
-    类型: typeLabel(t.type),
+    类型: typeLabel(t.type, t.market),
     数量: shareValue(t.shares, t.market),
     价格: t.price || null,
     金额: t.type === 'div' ? t.amount : (t.type === 'gift' ? null : Number(t.price) * Number(t.shares)),

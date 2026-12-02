@@ -158,15 +158,19 @@ function syncPurposes(v) {
   if (v && !settings.purposes.includes(v)) settings.savePurposes([...settings.purposes, v])
 }
 
-const typeOptions = [
-  { label: '买入', value: 'buy' },
-  { label: '卖出', value: 'sell' },
-  { label: '分红', value: 'div' },
-  { label: '送股', value: 'gift' },
-  { label: '配股', value: 'rights' },
-  // 中签：与买入同口径（按发行价扣款、计成本），但单独留一个类型以便区分打新收益
-  { label: '中签', value: 'win' }
-]
+// 类型标签随市场变化：场外基金的买入/卖出叫「申购/赎回」
+const typeOptions = computed(() => {
+  const o = form.market === 'O'
+  return [
+    { label: o ? '申购' : '买入', value: 'buy' },
+    { label: o ? '赎回' : '卖出', value: 'sell' },
+    { label: '分红', value: 'div' },
+    { label: '送股', value: 'gift' },
+    { label: '配股', value: 'rights' },
+    // 中签：与买入同口径（按发行价扣款、计成本），但单独留一个类型以便区分打新收益
+    { label: '中签', value: 'win' }
+  ]
+})
 
 // 新增时只提供分红 / 送股 / 配股：买入 / 卖出已改到股票详情页的「快捷交易」，
 // 建仓走「新增资产 › 股票」，避免同一个动作有两个入口、口径分散；
@@ -177,7 +181,7 @@ const baseTypeOptions = typeOptions.filter((o) => o.value !== 'buy' && o.value !
 // 改成卖出/分红会让这笔入金失去对应含义（成本、本金口径都会错），故禁止改类型
 const lockType = computed(() => !!props.trade && props.trade.origin === 'initial')
 const shownTypeOptions = computed(() =>
-  lockType.value ? typeOptions.filter((o) => o.value === 'buy') : props.trade ? typeOptions : baseTypeOptions
+  lockType.value ? typeOptions.value.filter((o) => o.value === 'buy') : props.trade ? typeOptions.value : baseTypeOptions
 )
 
 watch(
@@ -219,6 +223,8 @@ const assetClassOf = computed(() => {
 // 手续费：按所属券商的佣金档位估算（股票/基金/可转债各一档，未命中落兜底档），买卖都算
 function suggestFee() {
   if (feeTouched.value) return
+  // 场外基金不走券商佣金：申购费按费率在申购表单/批量页里算，这里保持 0
+  if (form.market === 'O') return
   const q = Number(form.shares) || 0
   const p = Number(form.price) || 0
   const amt = q > 0 && p > 0 ? q * p : 0
@@ -244,8 +250,8 @@ watch(() => [form.type, form.market, form.shares, form.price, form.broker, asset
   suggestTax()
 })
 
-// A股没有碎股：数量输入精度按市场切换（港股/美股保留 3 位小数）
-const sharePrecision = computed(() => (form.market === 'A' ? 0 : 3))
+// A股没有碎股：数量输入精度按市场切换（港股/美股 3 位；场外基金份额 2 位）
+const sharePrecision = computed(() => (form.market === 'A' ? 0 : form.market === 'O' ? 2 : 3))
 
 // silent=true 用于自动补全：不弹「代码无效/网络异常」，避免用户刚敲几个字符就报错
 async function lookup(silent = false) {
@@ -397,6 +403,7 @@ function reset() {
             <el-option label="A股" value="A" />
             <el-option label="港股" value="HK" />
             <el-option label="美股" value="US" />
+            <el-option label="场外基金" value="O" />
           </el-select>
         </el-form-item>
         <el-form-item label="日期" class="flex1">
