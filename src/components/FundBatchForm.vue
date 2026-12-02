@@ -28,12 +28,12 @@ function syncPurposes(v) {
   if (v && !settings.purposes.includes(v)) settings.savePurposes([...settings.purposes, v])
 }
 
-// 多行批量：一次申购一篮子基金
-const rows = ref([{ key: 1, code: '', name: '', amount: null }])
+// 多行批量：一次申购一篮子基金。rate 留空 = 跟随批量的申购费率
+const rows = ref([{ key: 1, code: '', name: '', amount: null, rate: null }])
 let rowKey = 1
 
 function addRow() {
-  rows.value.push({ key: ++rowKey, code: '', name: '', amount: null })
+  rows.value.push({ key: ++rowKey, code: '', name: '', amount: null, rate: null })
 }
 function removeRow(i) {
   if (rows.value.length <= 1) return
@@ -54,6 +54,8 @@ async function querySearch(kw, cb) {
 function pickFund(row, item) {
   row.code = item.code
   row.name = item.name
+  // C 类基金无申购费（销售服务费已在净值里扣）：名字以 C 结尾自动填 0，可手改
+  if (/C\s*$/.test(String(item.name || '')) && row.rate == null) row.rate = 0
 }
 // 直接输入 6 位代码（不从下拉选）：识别出代码立即落码，名称稍后由净值接口补
 function onRowInput(row, v) {
@@ -97,7 +99,11 @@ async function resolveNames() {
   if (!need.length) return
   const infos = await fetchFundInfo(need)
   for (const r of rows.value) {
-    if (!r.name && infos[r.code]) r.name = infos[r.code].name
+    if (!r.name && infos[r.code]) {
+      r.name = infos[r.code].name
+      // C 类基金无申购费：识别到名字以 C 结尾自动填 0
+      if (/C\s*$/.test(r.name) && r.rate == null) r.rate = 0
+    }
   }
 }
 
@@ -137,7 +143,8 @@ async function submit() {
       }
     }
     for (const p of pendingRows) {
-      const { shares, fee } = subscribeSplit(p.row.amount, form.feeRate, p.nav)
+      // 行级费率留空则跟随批量默认费率（C 类基金自动填了 0）
+      const { shares, fee } = subscribeSplit(p.row.amount, p.row.rate ?? form.feeRate, p.nav)
       await portfolio.addTrade({
         date: form.date,
         market: 'O',
@@ -174,7 +181,9 @@ async function submit() {
     <div class="init-tip">
       按行业通行的<b>未知价法</b>记账：填「申购日期 + 金额」，确认净值自动从历史净值里取
       （15 点前申购按当日净值；当日净值未公布时先按最新净值暂估，标记「确认中」）。
-      份额按外扣法折算（实付 ÷ (1+申购费率) ÷ 净值），全部可事后在交易记录中修正。申购费率一折常见 0.15%，提交后会记住。
+      份额按外扣法折算（实付 ÷ (1+申购费率) ÷ 净值），全部可事后在交易记录中修正。
+      申购费率一折常见 0.15%，提交后会记住；<b>C 类基金无申购费</b>（销售服务费已含在净值里），名字以 C 结尾会自动填 0。
+      混合批次可在每行末尾单独改费率，留空则跟随顶部的默认费率。
       适合理财通 / 支付宝 / 天天基金的一篮子批量买入。
     </div>
 
@@ -208,6 +217,16 @@ async function submit() {
             </template>
           </el-autocomplete>
           <el-input-number v-model="r.amount" :min="0" :precision="2" :controls="false" placeholder="金额" style="flex: 1" />
+          <el-input-number
+            v-model="r.rate"
+            :min="0"
+            :max="5"
+            :precision="3"
+            :step="0.05"
+            :controls="false"
+            :placeholder="String(form.feeRate)"
+            style="flex: 0.7"
+          />
           <el-button :icon="Delete" text type="danger" :disabled="rows.length <= 1" @click="removeRow(i)" />
         </div>
         <div class="row gap8" style="margin-top: 8px">
