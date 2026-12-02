@@ -168,7 +168,7 @@ async function submit() {
     <div class="init-tip">
       按行业通行的<b>未知价法</b>记账：填「申购日期 + 金额」，确认净值自动从历史净值里取
       （15 点前申购按当日净值；当日净值未公布时先按最新净值暂估，标记「确认中」）。
-      份额按外扣法折算（实付 ÷ (1+申购费率) ÷ 净值），全部可事后在交易记录中修正。
+      份额按外扣法折算（实付 ÷ (1+申购费率) ÷ 净值），全部可事后在交易记录中修正。申购费率一折常见 0.15%，提交后会记住。
       适合理财通 / 支付宝 / 天天基金的一篮子批量买入。
     </div>
 
@@ -179,7 +179,6 @@ async function submit() {
         </el-form-item>
         <el-form-item label="申购费率（%）" class="flex1">
           <el-input-number v-model="form.feeRate" :min="0" :max="5" :precision="3" :step="0.05" :controls="false" style="width: 100%" />
-          <div class="muted" style="margin-top: 2px">一折常见 0.15%，会记住下次</div>
         </el-form-item>
       </div>
 
