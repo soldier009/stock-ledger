@@ -5,7 +5,8 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import dayjs from 'dayjs'
 import { usePortfolioStore } from '../stores/portfolio'
 import { useSettingsStore } from '../stores/settings'
-import { searchFunds } from '../services/fund'
+import { searchFunds, fetchFundInfo } from '../services/fund'
+import { Delete } from '@element-plus/icons-vue'
 import { exportBytes, listLocalSnapshots, getLocalSnapshotBytes, listCloudArchives } from '../db'
 import { exportExcel, exportPdf, buildReportData } from '../services/export'
 import { testConnection, downloadBackup, parseRepo } from '../services/github'
@@ -394,7 +395,109 @@ async function sipDel(p) {
   await settings.saveSipPlans(settings.sipPlans.filter((x) => x.id !== p.id))
 }
 function sipFreqText(p) {
-  return p.freq === 'weekly' ? `每周${(WEEKDAYS.find((w) => w.v === Number(p.weekday)) || {}).label || ''}` : `每月 ${p.day} 日`
+  if (p.freq === 'daily') return '每天'
+  if (p.freq === 'weekly') return `每周${(WEEKDAYS.find((w) => w.v === Number(p.weekday)) || {}).label || ''}`
+  return `每月 ${p.day} 日`
+}
+
+// ===== 批量添加：一篮子基金共用周期，每只金额可不同 =====
+const sipBatching = ref(false)
+const batch = reactive({ freq: 'daily', day: 8, weekday: 1, noCash: true })
+const batchRows = ref([{ key: 1, code: '', name: '', amount: null, rate: null }])
+let batchKey = 1
+function resetBatch() {
+  Object.assign(batch, { freq: 'daily', day: 8, weekday: 1, noCash: true })
+  batchRows.value = [{ key: ++batchKey, code: '', name: '', amount: null, rate: null }]
+}
+function addBatchRow() {
+  batchRows.value.push({ key: ++batchKey, code: '', name: '', amount: null, rate: null })
+}
+function removeBatchRow(i) {
+  if (batchRows.value.length <= 1) return
+  batchRows.value.splice(i, 1)
+}
+function batchPick(row, item) {
+  row.code = item.code
+  row.name = item.name
+  if (/C\s*$/.test(String(item.name || '')) && row.rate == null) row.rate = 0
+}
+// 6 位代码直输：识别出代码立即落码
+function onBatchInput(row, v) {
+  const m = String(v || '').match(/\d{6}/)
+  if (m) {
+    row.code = m[0]
+    resolveBatchNames()
+  } else if (!v) {
+    row.code = ''
+    row.name = ''
+  }
+}
+// 给只有代码没有名称的行批量补名称（顺带做 C 类费率识别）
+async function resolveBatchNames() {
+  const need = [...new Set(batchRows.value.filter((r) => r.code && !r.name).map((r) => r.code))]
+  if (!need.length) return
+  try {
+    const infos = await fetchFundInfo(need)
+    for (const r of batchRows.value) {
+      if (!r.name && infos[r.code]) {
+        r.name = infos[r.code].name
+        if (/C\s*$/.test(r.name) && r.rate == null) r.rate = 0
+      }
+    }
+  } catch {
+    /* 名称拿不到不阻塞保存 */
+  }
+}
+async function applyBatchPaste() {
+  try {
+    const { value } = await ElMessageBox.prompt(
+      '每行一条：6位代码 + 金额（兼容空格/逗号/Tab 分隔）',
+      '从记录粘贴',
+      { inputType: 'textarea', inputPlaceholder: '016640 100\n270044, 20', confirmButtonText: '解析', cancelButtonText: '取消' }
+    )
+    const list = batchRows.value.filter((r) => /^\d{6}$/.test(r.code))
+    let n = 0
+    for (const line of String(value || '').split('\n')) {
+      const m = line.match(/(\d{6})\D+(\d+(?:\.\d+)?)/)
+      if (!m) continue
+      n++
+      const dup = list.find((r) => r.code === m[1])
+      if (dup) dup.amount = Number(m[2])
+      else list.push({ key: ++batchKey, code: m[1], name: '', amount: Number(m[2]), rate: null })
+    }
+    if (!n) return ElMessage.warning('没有解析出「6位代码 + 金额」，请检查格式')
+    batchRows.value = list
+    resolveBatchNames()
+    ElMessage.success(`已解析 ${n} 条，请核对金额与基金`)
+  } catch {
+    /* 用户取消 */
+  }
+}
+async function saveSipBatch() {
+  const valid = batchRows.value.filter((r) => /^\d{6}$/.test(r.code) && Number(r.amount) > 0)
+  if (!valid.length) return ElMessage.warning('请至少填一行「基金 + 金额」')
+  const created = dayjs().format('YYYY-MM-DD')
+  const list = [...settings.sipPlans]
+  for (const r of valid) {
+    list.push({
+      id: 'sip_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      code: r.code,
+      name: r.name || '',
+      amount: Number(r.amount),
+      freq: batch.freq,
+      day: batch.day,
+      weekday: batch.weekday,
+      rate: r.rate == null || r.rate === '' ? null : Number(r.rate),
+      noCash: batch.noCash,
+      created,
+      enabled: true,
+      lastRun: ''
+    })
+  }
+  await settings.saveSipPlans(list)
+  sipBatching.value = false
+  resetBatch()
+  ElMessage.success(`已添加 ${valid.length} 个定投计划`)
 }
 
 function onImportFile(e) {
@@ -879,7 +982,7 @@ function commitRenamePurpose(oldTag) {
               与理财通实际扣款对不上时，到交易记录里删掉或改金额即可。
             </div>
 
-            <template v-if="!sipEditing">
+            <template v-if="!sipEditing && !sipBatching">
               <div v-if="settings.sipPlans.length" class="sip-list">
                 <div v-for="p in settings.sipPlans" :key="p.id" class="sip-row">
                   <div class="flex1" style="min-width: 0">
@@ -901,7 +1004,57 @@ function commitRenamePurpose(oldTag) {
                 </div>
               </div>
               <div v-else class="muted">还没有定投计划，点下方按钮添加</div>
-              <el-button type="primary" style="margin-top: 12px" @click="sipAdd">添加定投计划</el-button>
+              <div class="row gap8" style="margin-top: 12px">
+                <el-button type="primary" @click="sipAdd">添加定投计划</el-button>
+                <el-button @click="sipBatching = true">批量添加</el-button>
+              </div>
+            </template>
+
+            <template v-else-if="sipBatching">
+              <div class="muted" style="margin-top: 8px; font-size: 13px">一篮子基金共用下面的周期，每只金额单独填</div>
+              <div class="row gap8" style="margin: 12px 0">
+                <el-radio-group v-model="batch.freq" size="small">
+                  <el-radio-button value="daily">每天</el-radio-button>
+                  <el-radio-button value="weekly">每周</el-radio-button>
+                  <el-radio-button value="monthly">每月</el-radio-button>
+                </el-radio-group>
+                <el-select v-if="batch.freq === 'weekly'" v-model="batch.weekday" style="width: 110px">
+                  <el-option v-for="w in WEEKDAYS" :key="w.v" :label="w.label" :value="w.v" />
+                </el-select>
+                <el-input-number v-if="batch.freq === 'monthly'" v-model="batch.day" :min="1" :max="31" :controls="false" style="width: 90px" />
+                <span v-if="batch.freq === 'monthly'" class="muted" style="font-size: 12px">日（当月无此日则记在月末）</span>
+              </div>
+              <div class="row gap8" style="margin-bottom: 12px">
+                <span style="font-size: 13px; flex: 1">钱从银行卡 / 理财通出（不动券商现金）</span>
+                <el-switch v-model="batch.noCash" />
+              </div>
+
+              <div v-for="(r, i) in batchRows" :key="r.key" class="row gap8" style="margin-bottom: 8px">
+                <el-autocomplete
+                  v-model="r.name"
+                  :fetch-suggestions="sipSearch"
+                  :trigger-on-focus="false"
+                  :debounce="400"
+                  placeholder="搜基金名/代码"
+                  style="flex: 1.4"
+                  @select="(item) => batchPick(r, item)"
+                  @update:model-value="(v) => onBatchInput(r, v)"
+                />
+                <el-input-number v-model="r.amount" :min="0" :precision="2" :controls="false" placeholder="金额" style="flex: 1" />
+                <el-input-number v-model="r.rate" :min="0" :max="5" :precision="3" :step="0.05" :controls="false" placeholder="费率默认" style="flex: 0.8" />
+                <el-button :icon="Delete" text type="danger" :disabled="batchRows.length <= 1" @click="removeBatchRow(i)" />
+              </div>
+              <div class="row gap8" style="margin-top: 8px">
+                <el-button size="small" @click="addBatchRow">加一只</el-button>
+                <el-button size="small" @click="applyBatchPaste">从记录粘贴</el-button>
+              </div>
+              <div class="muted" style="margin-top: 8px; font-size: 12px">
+                费率留空跟随默认 {{ settings.fundFee.buy }}%；C 类基金（名字以 C 结尾）自动填 0。
+              </div>
+              <div class="row gap8" style="margin-top: 12px; justify-content: flex-end">
+                <el-button @click="sipBatching = false">取消</el-button>
+                <el-button type="primary" @click="saveSipBatch">保存 {{ batchRows.filter((r) => /^\d{6}$/.test(r.code) && Number(r.amount) > 0).length }} 只</el-button>
+              </div>
             </template>
 
             <template v-else>
@@ -928,11 +1081,12 @@ function commitRenamePurpose(oldTag) {
               </div>
               <div class="row gap8" style="margin-bottom: 12px">
                 <el-radio-group v-model="sipForm.freq" size="small">
+                  <el-radio-button value="daily">每天</el-radio-button>
                   <el-radio-button value="monthly">每月</el-radio-button>
                   <el-radio-button value="weekly">每周</el-radio-button>
                 </el-radio-group>
                 <el-input-number v-if="sipForm.freq === 'monthly'" v-model="sipForm.day" :min="1" :max="31" :controls="false" style="width: 90px" />
-                <el-select v-else v-model="sipForm.weekday" style="width: 110px">
+                <el-select v-else-if="sipForm.freq === 'weekly'" v-model="sipForm.weekday" style="width: 110px">
                   <el-option v-for="w in WEEKDAYS" :key="w.v" :label="w.label" :value="w.v" />
                 </el-select>
                 <span v-if="sipForm.freq === 'monthly'" class="muted" style="font-size: 12px">日（当月无此日则记在月末）</span>

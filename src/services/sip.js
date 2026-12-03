@@ -30,11 +30,12 @@ export function dueDatesOf(plan, todayStr) {
   const start = plan.lastRun || plan.created
   if (!start) return []
   const dates = []
-  if (plan.freq === 'weekly') {
+  if (plan.freq === 'weekly' || plan.freq === 'daily') {
     let d = dayjs(plan.lastRun ? plan.lastRun : start).add(plan.lastRun ? 1 : 0, 'day')
     const end = dayjs(todayStr)
     while (!d.isAfter(end) && dates.length < MAX_PERIODS) {
-      if (d.day() === Number(plan.weekday)) dates.push(d.format('YYYY-MM-DD'))
+      // daily：每天都投；weekly：只投选定的星期几
+      if (plan.freq === 'daily' || d.day() === Number(plan.weekday)) dates.push(d.format('YYYY-MM-DD'))
       d = d.add(1, 'day')
     }
     return dates
