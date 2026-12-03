@@ -59,7 +59,7 @@ function jsonp(url, timeout = 10000) {
     }, timeout)
     function cleanup() {
       clearTimeout(timer)
-      delete window[cb]
+      window[cb] = undefined
       if (el.parentNode) el.parentNode.removeChild(el)
     }
     window[cb] = (data) => {
@@ -103,35 +103,58 @@ const NAV_TTL = 12 * 3600 * 1000
 
 /**
  * 历史净值表：{ 'YYYY-MM-DD': { nav, accNav } }
- * pingzhongdata/{code}.js 定义约 15 个全局变量，这里只读 Data_netWorthTrend，
- * 用完即删，避免全局污染累积。
+ * pingzhongdata/{code}.js 定义约 15 个全局变量，这里只读 Data_netWorthTrend。
+ * 注意：脚本用 var 声明该变量（全局属性不可配置），ES module 严格模式下
+ * delete window.Data_netWorthTrend 会抛 TypeError，只能置 undefined 清理引用。
+ * 又因为所有基金共用这一个全局变量，加载必须串行，否则并发会互相覆盖。
  */
+let navQueue = Promise.resolve()
+function withNavLock(fn) {
+  const run = navQueue.then(fn, fn)
+  navQueue = run.catch(() => {})
+  return run
+}
+
 export async function getNavHistory(code, force = false) {
   const c = String(code).trim()
   const key = 'fund_nav_' + c
-  if (!force) {
+  const readCache = () => {
     try {
       const cached = JSON.parse(localStorage.getItem(key) || 'null')
       if (cached && cached.map && Date.now() - cached.ts < NAV_TTL) return cached.map
     } catch {
       /* 缓存损坏则重新拉取 */
     }
+    return null
   }
-  const marker = 'pz_loaded_' + c
-  delete window.Data_netWorthTrend
-  await loadScript(`${PINGZHONG}${c}.js?v=${Date.now()}`, 15000)
-  const trend = window.Data_netWorthTrend
-  delete window.Data_netWorthTrend
-  if (!Array.isArray(trend) || !trend.length) {
-    throw new Error(`未获取到「${c}」的历史净值（货币基金等无净值走势的品种需手动填写）`)
+  if (!force) {
+    const hit = readCache()
+    if (hit) return hit
   }
-  const map = {}
-  for (const p of trend) {
-    const d = dayjs(p.x).format('YYYY-MM-DD')
-    if (p.y && !Number.isNaN(Number(p.y))) map[d] = { nav: Number(p.y), accNav: null }
-  }
-  localStorage.setItem(key, JSON.stringify({ ts: Date.now(), map }))
-  return map
+  return withNavLock(async () => {
+    if (!force) {
+      const hit = readCache()
+      if (hit) return hit
+    }
+    // 加载前清空，避免读到上一只基金残留的值
+    window.Data_netWorthTrend = undefined
+    try {
+      await loadScript(`${PINGZHONG}${c}.js?v=${Date.now()}`, 15000)
+      const trend = window.Data_netWorthTrend
+      if (!Array.isArray(trend) || !trend.length) {
+        throw new Error(`未获取到「${c}」的历史净值（货币基金等无净值走势的品种需手动填写）`)
+      }
+      const map = {}
+      for (const p of trend) {
+        const d = dayjs(p.x).format('YYYY-MM-DD')
+        if (p.y && !Number.isNaN(Number(p.y))) map[d] = { nav: Number(p.y), accNav: null }
+      }
+      localStorage.setItem(key, JSON.stringify({ ts: Date.now(), map }))
+      return map
+    } finally {
+      window.Data_netWorthTrend = undefined
+    }
+  })
 }
 
 /**
