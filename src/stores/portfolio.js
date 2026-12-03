@@ -46,6 +46,8 @@ const KLINE_KEY = 'stock-ledger-kline-v1'
 const INDEX_KEY = 'stock-ledger-index-v1'
 // 整段补全连续拿不到早于首建仓日的数据达到此次数后，认定数据源本身没有，不再反复拉取
 const KLINE_GIVEUP_TRIES = 3
+// 场外基金未打标签时的默认分组名（与资产页「未分类」区分开）
+const DEFAULT_FUND_TAG = '场外基金'
 
 function fmtDay(d) {
   const m = d.getMonth() + 1
@@ -238,7 +240,8 @@ export const usePortfolioStore = defineStore('portfolio', {
       return {
         // 资产二级分类：人工标注优先，未标注按市场与代码推断
         assetTypeOf: (market, code) => assetClass(market, code, typeByKey.get(market + ':' + code)),
-        tagOf: (market, code) => tagByKey.get(market + ':' + code) || '',
+        // 标签：人工标注优先；场外基金未标注时默认归「场外基金」组
+        tagOf: (market, code) => tagByKey.get(market + ':' + code) || (market === 'O' ? DEFAULT_FUND_TAG : ''),
         purposeOf: (market, code) => purposeByKey.get(market + ':' + code) || ''
       }
     },
@@ -296,9 +299,16 @@ export const usePortfolioStore = defineStore('portfolio', {
         mvTotal += mvCny
         floating += pnlCny
         if (dayCny !== null) dayPnl += dayCny
+        // 标签：人工标注优先；场外基金未标注时默认归「场外基金」组（与 buildMetaResolver 的 tagOf 同口径）
+        let tagJson = st ? st.tag : '[]'
+        try {
+          if (p.market === 'O' && !(JSON.parse(tagJson || '[]') || []).length) tagJson = JSON.stringify([DEFAULT_FUND_TAG])
+        } catch {
+          /* 标签数据异常时保持原值 */
+        }
         return {
           ...p,
-          tag: st ? st.tag : '[]',
+          tag: tagJson,
           note: st ? st.note : '',
           // 资产二级分类的人工标注（空字符串表示按代码自动推断）
           assetType: st && st.asset_type ? st.asset_type : '',
