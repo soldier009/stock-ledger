@@ -29,8 +29,24 @@ function syncPurposes(v) {
 }
 
 // 多行批量：一次申购一篮子基金。rate 留空 = 跟随批量的申购费率
-const rows = ref([{ key: 1, code: '', name: '', amount: null, rate: null }])
-let rowKey = 1
+let rowKey = 0
+
+// 建档复用：打开表单自动带入已持有的场外基金（首次申购后建档，之后只需填金额）
+const heldFunds = []
+const seenCodes = new Set()
+for (const p of portfolio.positions) {
+  if (p.market !== 'O' || seenCodes.has(p.code)) continue
+  seenCodes.add(p.code)
+  heldFunds.push({
+    key: ++rowKey,
+    code: p.code,
+    name: p.name || '',
+    amount: null,
+    // C 类基金无申购费：名字以 C 结尾自动填 0
+    rate: /C\s*$/.test(String(p.name || '')) ? 0 : null
+  })
+}
+const rows = ref(heldFunds.length ? heldFunds : [{ key: ++rowKey, code: '', name: '', amount: null, rate: null }])
 
 function addRow() {
   rows.value.push({ key: ++rowKey, code: '', name: '', amount: null, rate: null })
@@ -79,7 +95,8 @@ function applyPaste() {
     if (m) parsed.push({ code: m[1], amount: Number(m[2]) })
   }
   if (!parsed.length) return ElMessage.warning('没有解析出「6位代码 + 金额」，请检查格式')
-  const base = rows.value.filter((r) => r.code && r.amount)
+  // 保留所有已落码的行（含预填但还没填金额的持仓基金），粘贴命中则直接填金额
+  const base = rows.value.filter((r) => /^\d{6}$/.test(r.code))
   const list = [...base]
   for (const p of parsed) {
     const dup = list.find((r) => r.code === p.code)
@@ -184,6 +201,7 @@ async function submit() {
       份额按外扣法折算（实付 ÷ (1+申购费率) ÷ 净值），全部可事后在交易记录中修正。
       申购费率一折常见 0.15%，提交后会记住；<b>C 类基金无申购费</b>（销售服务费已含在净值里），名字以 C 结尾会自动填 0。
       混合批次可在每行末尾单独改费率，留空则跟随顶部的默认费率。
+      已持有的基金会自动带入，下次申购直接填金额；要买新基金点「加一只」。
       适合理财通 / 支付宝 / 天天基金的一篮子批量买入。
     </div>
 
