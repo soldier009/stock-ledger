@@ -46,6 +46,21 @@ for (const p of portfolio.positions) {
     rate: /C\s*$/.test(String(p.name || '')) ? 0 : null
   })
 }
+// 叠加上次提交的组合：金额直接预填（定投场景打开即确认）；费率留空过的不覆盖
+for (const h of heldFunds) {
+  const m = (settings.lastFundBatch || []).find((x) => x.code === h.code)
+  if (m) {
+    h.amount = m.amount
+    if (m.rate != null) h.rate = m.rate
+    h.name = m.name || h.name
+  }
+}
+// 上次买过但当前无持仓的基金（已清仓又在定投 / 刚赎回想继续买）同样带出
+for (const m of settings.lastFundBatch || []) {
+  if (seenCodes.has(m.code)) continue
+  seenCodes.add(m.code)
+  heldFunds.push({ key: ++rowKey, code: m.code, name: m.name || '', amount: m.amount, rate: m.rate })
+}
 const rows = ref(heldFunds.length ? heldFunds : [{ key: ++rowKey, code: '', name: '', amount: null, rate: null }])
 
 function addRow() {
@@ -184,6 +199,8 @@ async function submit() {
     if (ok) ElMessage.success(`已记录 ${ok} 笔申购`)
     if (errors.length) ElMessage.warning(`有 ${errors.length} 只未能记录：${errors.join('；')}`)
     if (ok) {
+      // 记住本次组合：下次打开预填金额（定投场景打开即确认）
+      await settings.saveLastFundBatch(validRows.value.map((r) => ({ code: r.code, name: r.name || '', amount: r.amount, rate: r.rate ?? null })))
       emit('saved')
       rows.value = [{ key: ++rowKey, code: '', name: '', amount: null }]
     }

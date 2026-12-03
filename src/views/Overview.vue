@@ -2,8 +2,9 @@
 import { ref, computed, watch, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import dayjs from 'dayjs'
-import { ArrowLeft, ArrowRight, View, Hide, Loading } from '@element-plus/icons-vue'
+import { ArrowLeft, ArrowRight, View, Hide, Loading, Close } from '@element-plus/icons-vue'
 import { usePortfolioStore } from '../stores/portfolio'
+import { useSettingsStore } from '../stores/settings'
 import { fmtMoney, fmtNum, fmtShares, fmtPct, pnlClass, marketLabel, fmtTime, assetClass, assetClassLabel } from '../utils/format'
 import { holdingDayDetail, classifyTradeDayGap, tradedDaysOf } from '../services/calc'
 import { groupBy, PALETTE, CASH_COLOR } from '../utils/composition'
@@ -12,12 +13,21 @@ import ClosedRounds from '../components/ClosedRounds.vue'
 import DonutChart from '../components/DonutChart.vue'
 
 const portfolio = usePortfolioStore()
+const settings = useSettingsStore()
 const router = useRouter()
 const showCurve = ref(false)
 const showClosed = ref(false)
 const showMoney = ref(true)
 
 const latest = computed(() => portfolio.lastNetPoint)
+
+// 定投自动补记提示条：合计金额 + 查看/关闭
+const sipTotal = computed(() =>
+  (settings.sipNotice?.items || []).reduce((s, i) => s + (Number(i.amount) || 0), 0)
+)
+async function dismissSip() {
+  await settings.saveSipNotice(null)
+}
 
 const todayChange = computed(() => {
   const s = portfolio.netValue
@@ -319,6 +329,17 @@ onMounted(() => {
   <div>
     <div class="page-header">
       <div class="page-title">总览</div>
+    </div>
+
+    <!-- 定投自动补记提示：点查看跳交易记录核对，关闭后不再显示 -->
+    <div v-if="settings.sipNotice" class="card sip-banner">
+      <span style="font-size: 13px">
+        已自动记录 {{ settings.sipNotice.items.length }} 期定投（{{ fmtMoney(sipTotal, 0) }}）
+      </span>
+      <div class="row gap8" style="align-items: center">
+        <el-button size="small" text type="primary" @click="router.push('/trades')">查看</el-button>
+        <el-icon style="cursor: pointer; color: var(--text-2)" @click="dismissSip"><Close /></el-icon>
+      </div>
     </div>
 
     <!-- 净资产卡片：简洁第一层 -->
@@ -789,6 +810,17 @@ onMounted(() => {
 /* 现金可点：进资金账户页，点卡片其他区域仍是净资产走势 */
 .cash-cell {
   cursor: pointer;
+}
+/* 定投自动补记提示条 */
+.sip-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
 }
 /* 已清仓记录入口：放在净资产卡片底部，点卡片其他区域仍是净资产走势 */
 .closed-entry {

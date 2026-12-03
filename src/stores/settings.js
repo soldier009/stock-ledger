@@ -48,6 +48,13 @@ export const useSettingsStore = defineStore('settings', {
     stampTaxRate: 0.0005,
     // 场外基金申赎费率（百分数）：申购如 0.15 = 0.15%（一折常见值），赎回按持有天数分档，默认 0
     fundFee: { buy: 0.15, sell: 0 },
+    // 定投计划：{ id, code, name, amount, freq: 'monthly'|'weekly', day, weekday, rate, noCash, enabled, lastRun }
+    // lastRun = 最后一个已生成记账的应投日（YYYY-MM-DD），补记引擎据此计算到期未记的期次
+    sipPlans: [],
+    // 上次批量申购的组合：[{ code, name, amount, rate }]，打开批量申购页签时预填
+    lastFundBatch: [],
+    // 定投自动补记结果提示：{ ts, items: [{ date, code, name, amount }] }，总览顶部展示
+    sipNotice: null,
     refreshMinutes: 10,
     tags: [],
     // 用途标签：与资产类别标签并列，每只股票只能选一个；未填归为「未设置」
@@ -79,6 +86,9 @@ export const useSettingsStore = defineStore('settings', {
       const rates = getSetting('rates')
       const stampTaxRate = getSetting('stampTaxRate')
       const fundFee = getSetting('fundFee')
+      const sipPlans = getSetting('sipPlans')
+      const lastFundBatch = getSetting('lastFundBatch')
+      const sipNotice = getSetting('sipNotice')
       const refreshMinutes = getSetting('refreshMinutes')
       const tags = getSetting('tags')
       const purposes = getSetting('purposes', null)
@@ -90,6 +100,9 @@ export const useSettingsStore = defineStore('settings', {
       if (rates) this.rates = { ...this.rates, ...rates }
       if (stampTaxRate != null) this.stampTaxRate = stampTaxRate
       if (fundFee) this.fundFee = { ...this.fundFee, ...fundFee }
+      if (Array.isArray(sipPlans)) this.sipPlans = sipPlans
+      if (Array.isArray(lastFundBatch)) this.lastFundBatch = lastFundBatch
+      if (sipNotice && typeof sipNotice === 'object') this.sipNotice = sipNotice
       if (refreshMinutes != null) this.refreshMinutes = refreshMinutes
       if (Array.isArray(tags)) this.tags = tags
       // purposes 为 null 表示从未存过（首次升级），保留预设；存过则尊重用户改动（含删空）
@@ -149,6 +162,33 @@ export const useSettingsStore = defineStore('settings', {
       setSetting('fundFee', this.fundFee)
       markDirty()
       await persist()
+    },
+    async saveSipPlans(list) {
+      this.sipPlans = [...list]
+      setSetting('sipPlans', this.sipPlans)
+      markDirty()
+      await persist()
+    },
+    async saveLastFundBatch(rows) {
+      // 只存有效行（有代码有金额），防止把空行存进去
+      this.lastFundBatch = (rows || [])
+        .filter((r) => /^\d{6}$/.test(r.code) && Number(r.amount) > 0)
+        .map((r) => ({ code: r.code, name: r.name || '', amount: Number(r.amount), rate: r.rate == null || r.rate === '' ? null : Number(r.rate) }))
+      setSetting('lastFundBatch', this.lastFundBatch)
+      setSetting('lastFundBatchAt', Date.now())
+      markDirty()
+      await persist()
+    },
+    async saveSipNotice(n) {
+      this.sipNotice = n
+      setSetting('sipNotice', n)
+      markDirty()
+      await persist()
+    },
+    /** 补记引擎推进某计划的 lastRun（逐期推进，失败不会误标） */
+    async markSipRun(planId, date) {
+      const plans = this.sipPlans.map((p) => (p.id === planId && (!p.lastRun || date > p.lastRun) ? { ...p, lastRun: date } : p))
+      await this.saveSipPlans(plans)
     },
 
     async backupNow(silent = false, force = false) {

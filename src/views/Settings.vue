@@ -1,10 +1,11 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, reactive, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import dayjs from 'dayjs'
 import { usePortfolioStore } from '../stores/portfolio'
 import { useSettingsStore } from '../stores/settings'
+import { searchFunds } from '../services/fund'
 import { exportBytes, listLocalSnapshots, getLocalSnapshotBytes, listCloudArchives } from '../db'
 import { exportExcel, exportPdf, buildReportData } from '../services/export'
 import { testConnection, downloadBackup, parseRepo } from '../services/github'
@@ -76,12 +77,13 @@ const SHEET_TITLES = {
   rates: '汇率设置',
   tags: '标签管理',
   purposes: '用途标签管理',
+  sip: '定投计划',
   docs: '数据说明'
 }
 const sheetTitle = computed(() => SHEET_TITLES[sheet.value] || '')
 // 表单类抽屉给足高度，纯说明/选项类收紧一些
 const sheetSize = computed(() =>
-  ['sync', 'tags', 'purposes'].includes(sheet.value) ? 'min(640px, 84vh)' : 'min(640px, 62vh)'
+  ['sync', 'tags', 'purposes', 'sip'].includes(sheet.value) ? 'min(640px, 84vh)' : 'min(640px, 62vh)'
 )
 
 /** 验证 iTick API key：只发一个请求，结果直接弹提示，不用开控制台 */
@@ -314,6 +316,87 @@ async function restoreSnapshot(row) {
 
 onMounted(refreshSnapshots)
 
+// ===== 定投计划管理（自动补记引擎见 services/sip.js） =====
+const WEEKDAYS = [
+  { v: 1, label: '周一' },
+  { v: 2, label: '周二' },
+  { v: 3, label: '周三' },
+  { v: 4, label: '周四' },
+  { v: 5, label: '周五' },
+  { v: 6, label: '周六' },
+  { v: 0, label: '周日' }
+]
+
+function sipEmptyForm() {
+  return { id: '', code: '', name: '', amount: null, freq: 'monthly', day: 8, weekday: 1, rate: null, noCash: true }
+}
+const sipEditing = ref(false)
+const sipForm = reactive(sipEmptyForm())
+
+const sipCache = ref({})
+async function sipSearch(kw, cb) {
+  const k = String(kw || '').trim()
+  if (!k) return cb([])
+  if (sipCache.value[k]) return cb(sipCache.value[k])
+  const list = await searchFunds(k)
+  const mapped = list.map((f) => ({ value: `${f.name}（${f.code}）`, code: f.code, name: f.name }))
+  sipCache.value = { ...sipCache.value, [k]: mapped }
+  cb(mapped)
+}
+function sipPick(item) {
+  sipForm.code = item.code
+  sipForm.name = item.name
+  // C 类基金无申购费（销售服务费已含在净值里）
+  if (/C\s*$/.test(String(item.name || '')) && sipForm.rate == null) sipForm.rate = 0
+}
+
+function sipAdd() {
+  Object.assign(sipForm, sipEmptyForm())
+  sipEditing.value = true
+}
+function sipEdit(p) {
+  Object.assign(sipForm, sipEmptyForm(), { ...p, day: p.day || 8, weekday: p.weekday ?? 1 })
+  sipEditing.value = true
+}
+async function sipSave() {
+  if (!/^\d{6}$/.test(sipForm.code)) return ElMessage.warning('请先选择基金（搜索或直接输入 6 位代码）')
+  if (!(Number(sipForm.amount) > 0)) return ElMessage.warning('请填写每期金额')
+  const list = [...settings.sipPlans]
+  if (sipForm.id) {
+    const i = list.findIndex((p) => p.id === sipForm.id)
+    if (i >= 0) list[i] = { ...list[i], ...sipForm }
+  } else {
+    list.push({
+      ...sipForm,
+      id: 'sip_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      created: dayjs().format('YYYY-MM-DD'),
+      enabled: true,
+      lastRun: ''
+    })
+  }
+  await settings.saveSipPlans(list)
+  sipEditing.value = false
+  ElMessage.success('定投计划已保存')
+}
+async function sipToggle(p) {
+  await settings.saveSipPlans(settings.sipPlans.map((x) => (x.id === p.id ? { ...x, enabled: !x.enabled } : x)))
+}
+async function sipDel(p) {
+  try {
+    await ElMessageBox.confirm(
+      `删除「${p.name || p.code}」的定投计划？已自动生成的记录不受影响。`,
+      '删除定投计划',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  await settings.saveSipPlans(settings.sipPlans.filter((x) => x.id !== p.id))
+}
+function sipFreqText(p) {
+  return p.freq === 'weekly' ? `每周${(WEEKDAYS.find((w) => w.v === Number(p.weekday)) || {}).label || ''}` : `每月 ${p.day} 日`
+}
+
 function onImportFile(e) {
   const file = e.target.files?.[0]
   if (!file) return
@@ -495,6 +578,20 @@ function commitRenamePurpose(oldTag) {
     </div>
     <div class="group-note">
       报表包含总览、持仓、交易流水、月度/年度盈亏与年度个股明细；备份文件为 SQLite 数据库（.db），可用于本地存档或手动迁移。
+    </div>
+
+    <!-- ===== 定投计划 ===== -->
+    <div class="group-title">定投计划</div>
+    <div class="group">
+      <div class="srow" @click="openSheet('sip')">
+        <el-icon class="ico"><AlarmClock /></el-icon>
+        <span class="row-title">场外基金定投</span>
+        <span class="row-value">{{ settings.sipPlans.filter((p) => p.enabled).length }} 个进行中</span>
+        <el-icon class="chev"><ArrowRight /></el-icon>
+      </div>
+    </div>
+    <div class="group-note">
+      打开应用时自动补记到期未记的定投期次：等确认净值公布后按真实净值入账，节假日顺延自动兼容。
     </div>
 
     <div class="group" style="margin-top: 12px">
@@ -775,6 +872,82 @@ function commitRenamePurpose(oldTag) {
             <div v-else class="muted">暂无用途标签，点击上方添加</div>
           </template>
 
+          <!-- 定投计划 -->
+          <template v-else-if="sheet === 'sip'">
+            <div class="st-note">
+              打开应用时自动补记到期未记的定投期次：等确认净值公布后按真实净值入账，节假日顺延自动兼容；
+              与理财通实际扣款对不上时，到交易记录里删掉或改金额即可。
+            </div>
+
+            <template v-if="!sipEditing">
+              <div v-if="settings.sipPlans.length" class="sip-list">
+                <div v-for="p in settings.sipPlans" :key="p.id" class="sip-row">
+                  <div class="flex1" style="min-width: 0">
+                    <div class="tag-name">
+                      {{ p.name || p.code }}
+                      <span class="muted" style="font-size: 11px">{{ p.code }}</span>
+                      <span v-if="!p.enabled" class="muted" style="font-size: 11px">· 已停用</span>
+                    </div>
+                    <div class="muted" style="font-size: 12px; margin-top: 2px">
+                      {{ sipFreqText(p) }} · ¥{{ p.amount }}{{ p.rate != null ? ` · 费率 ${p.rate}%` : '' }}
+                      <span v-if="p.lastRun"> · 已记至 {{ p.lastRun }}</span>
+                    </div>
+                  </div>
+                  <el-switch :model-value="p.enabled" @update:model-value="sipToggle(p)" />
+                  <div class="row gap4">
+                    <el-button size="small" text @click="sipEdit(p)">编辑</el-button>
+                    <el-button size="small" text type="danger" @click="sipDel(p)">删除</el-button>
+                  </div>
+                </div>
+              </div>
+              <div v-else class="muted">还没有定投计划，点下方按钮添加</div>
+              <el-button type="primary" style="margin-top: 12px" @click="sipAdd">添加定投计划</el-button>
+            </template>
+
+            <template v-else>
+              <div class="row gap8" style="margin: 12px 0">
+                <el-autocomplete
+                  v-model="sipForm.name"
+                  :fetch-suggestions="sipSearch"
+                  :trigger-on-focus="false"
+                  :debounce="400"
+                  placeholder="搜基金名/代码，或直接输 6 位代码"
+                  style="flex: 1"
+                  @select="sipPick"
+                />
+              </div>
+              <div class="row gap8" style="margin-bottom: 12px">
+                <div class="flex1">
+                  <div class="muted" style="margin-bottom: 4px">每期金额</div>
+                  <el-input-number v-model="sipForm.amount" :min="0" :precision="2" :controls="false" placeholder="金额" style="width: 100%" />
+                </div>
+                <div class="flex1">
+                  <div class="muted" style="margin-bottom: 4px">申购费率（%，留空跟随默认 {{ settings.fundFee.buy }}%）</div>
+                  <el-input-number v-model="sipForm.rate" :min="0" :max="5" :precision="3" :step="0.05" :controls="false" placeholder="默认" style="width: 100%" />
+                </div>
+              </div>
+              <div class="row gap8" style="margin-bottom: 12px">
+                <el-radio-group v-model="sipForm.freq" size="small">
+                  <el-radio-button value="monthly">每月</el-radio-button>
+                  <el-radio-button value="weekly">每周</el-radio-button>
+                </el-radio-group>
+                <el-input-number v-if="sipForm.freq === 'monthly'" v-model="sipForm.day" :min="1" :max="31" :controls="false" style="width: 90px" />
+                <el-select v-else v-model="sipForm.weekday" style="width: 110px">
+                  <el-option v-for="w in WEEKDAYS" :key="w.v" :label="w.label" :value="w.v" />
+                </el-select>
+                <span v-if="sipForm.freq === 'monthly'" class="muted" style="font-size: 12px">日（当月无此日则记在月末）</span>
+              </div>
+              <div class="row between" style="margin-bottom: 12px">
+                <span style="font-size: 13px">钱从银行卡 / 理财通出（不动券商现金）</span>
+                <el-switch v-model="sipForm.noCash" />
+              </div>
+              <div class="row gap8" style="justify-content: flex-end">
+                <el-button @click="sipEditing = false">取消</el-button>
+                <el-button type="primary" @click="sipSave">保存</el-button>
+              </div>
+            </template>
+          </template>
+
           <!-- 数据说明 -->
           <template v-else-if="sheet === 'docs'">
             <div class="st-note">
@@ -1026,6 +1199,19 @@ function commitRenamePurpose(oldTag) {
   border-bottom: 1px solid var(--border);
 }
 .tag-row:last-child {
+  border-bottom: none;
+}
+.sip-list {
+  margin-top: 8px;
+}
+.sip-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--border);
+}
+.sip-row:last-child {
   border-bottom: none;
 }
 

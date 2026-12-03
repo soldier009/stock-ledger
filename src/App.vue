@@ -6,6 +6,7 @@ import { registerSW } from 'virtual:pwa-register'
 import { usePortfolioStore } from './stores/portfolio'
 import { useSettingsStore } from './stores/settings'
 import { debounce } from './utils/debounce'
+import { runSipAutoRecord } from './services/sip'
 import { APP_VERSION } from 'virtual:build-info'
 
 const route = useRoute()
@@ -62,6 +63,8 @@ async function autoSync() {
     await portfolio.loadData()
     // 新设备下载云端账本后，日K缓存需要重新补全（本地缓存不带过去）
     portfolio.syncKlines()
+    // 云端可能带来了新的定投计划/更旧的 lastRun，下载后重跑补记（内部有查重，幂等）
+    runSipAutoRecord().catch(() => {})
   }
 }
 
@@ -87,6 +90,8 @@ function goSettings() {
 
 onMounted(async () => {
   await portfolio.init()
+  // 定投自动补记：打开 app 时把到期未记的期次记上（内部查重幂等，失败静默下次重试）
+  runSipAutoRecord().catch(() => {})
   startQuoteTimer()
   autoSync()
   backupTimer = setInterval(() => {
