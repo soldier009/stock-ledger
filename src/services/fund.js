@@ -160,16 +160,24 @@ export async function getNavHistory(code, force = false) {
 /**
  * 确认净值：申请日当天（或顺延后的第一个净值日）的单位净值
  * - 命中：{ pending: false, nav, date }（date = 实际成交净值日，可能与申请日不同）
- * - 未公布（当日申购、净值晚间才出）：{ pending: true, latestNav, latestDate }，
- *   调用方可用 latestNav 作为暂估净值并在界面上标注「确认中」
+ * - 未公布（当日申购、净值晚间才出）：{ pending: true, nav, date = 最新已知净值日 }，
+ *   调用方可用 nav 作为暂估净值并在界面上标注「确认中」
+ *
+ * 本地历史净值缓存 12h：净值公布在晚间，昨天傍晚的缓存今天早上仍"未过期"，
+ * 但里面还没有昨晚刚公布的净值 → 直接判 pending 会把该期卡住。
+ * 所以未命中时先强制刷新一次历史净值再判，只有刷新后仍无才算真正未公布。
  */
 export async function resolveConfirmNav(code, applyDate) {
-  const map = await getNavHistory(code)
-  const dates = Object.keys(map).sort()
-  if (!dates.length) throw new Error('历史净值为空')
-  const hit = dates.find((d) => d >= applyDate)
+  let map = await getNavHistory(code)
+  const findHit = (m) => Object.keys(m).sort().find((d) => d >= applyDate)
+  let hit = findHit(map)
+  if (!hit) {
+    map = await getNavHistory(code, true)
+    hit = findHit(map)
+  }
+  if (!Object.keys(map).length) throw new Error('历史净值为空')
   if (hit) return { pending: false, nav: map[hit].nav, accNav: map[hit].accNav, date: hit }
-  const last = dates[dates.length - 1]
+  const last = Object.keys(map).sort()[Object.keys(map).length - 1]
   return { pending: true, nav: map[last].nav, accNav: map[last].accNav, date: last }
 }
 
