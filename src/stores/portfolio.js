@@ -34,6 +34,7 @@ import {
 } from '../services/calc'
 import { fetchQuotes, fetchRates } from '../services/quotes'
 import { fetchDayKlines } from '../services/kline'
+import { getNavHistory } from '../services/fund'
 import { INDEX_LIST, fetchIndexKlines } from '../services/indexes'
 import { rateOf, assetClass, parseTags } from '../utils/format'
 import { DEFAULT_BROKER } from '../constants'
@@ -670,7 +671,7 @@ export const usePortfolioStore = defineStore('portfolio', {
       // 周末不增量拉取（整段补全不受影响）
       const isWeekend = dow === 0 || dow === 6
       const by = this.klineCache.bySymbol
-      const jobs = []
+      let jobs = []
       for (const [key, r] of this._requiredSymbols()) {
         const meta = by[key]
         const days = (meta && meta.days) || []
@@ -731,6 +732,37 @@ export const usePortfolioStore = defineStore('portfolio', {
       this.klineFetched = 0
       try {
         let changed = false
+        // 场外基金：股票日K数据源（腾讯/东财）不覆盖，改用历史净值序列灌入缓存
+        // （与日K同构的 [日期, 单位净值]，日历盈亏/当日变化即自然覆盖场外基金）。
+        // getNavHistory 自带 12h 缓存与串行锁，全量返回，直接整体覆盖无需 merge
+        const fundJobs = jobs.filter((j) => j.market === 'O')
+        if (fundJobs.length) {
+          jobs = jobs.filter((j) => j.market !== 'O')
+          for (const job of fundJobs) {
+            try {
+              const map = await getNavHistory(job.code)
+              const days = Object.keys(map)
+                .sort()
+                .filter((d) => d >= job.from)
+                .map((d) => [d, map[d].nav])
+              if (days.length) {
+                const meta = by[job.key] || { from: '' }
+                by[job.key] = {
+                  from: meta.from && meta.from <= job.from ? meta.from : job.from,
+                  updated: today,
+                  ok: true,
+                  tries: 0,
+                  days
+                }
+                changed = true
+              }
+            } catch {
+              /* 单只净值拉取失败不影响其它 */
+            } finally {
+              this.klineFetched++
+            }
+          }
+        }
         // 并发逐只拉取；每只完成后更新进度（供界面显示 x/N）
         await Promise.all(
           jobs.map(async (job) => {
