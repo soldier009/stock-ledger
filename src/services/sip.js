@@ -64,6 +64,7 @@ export function dueDatesOf(plan, todayStr) {
  * - items：本次自动生成的期次
  * - skipped：因「该日已有一笔买入」（含手动补录）而跳过的期次——不提示会让人以为漏记了
  * - failed：取确认净值失败（网络/接口异常），本期未记，下次打开自动重试
+ * 返回统计 { plans, recorded, skipped, waiting, failed }（「重新核算」诊断弹窗用）。
  */
 export async function runSipAutoRecord() {
   const settings = useSettingsStore()
@@ -71,11 +72,12 @@ export async function runSipAutoRecord() {
   const plans = (settings.sipPlans || []).filter(
     (p) => p.enabled && /^\d{6}$/.test(p.code) && Number(p.amount) > 0
   )
-  if (!plans.length) return
+  if (!plans.length) return { plans: 0, recorded: 0, skipped: 0, waiting: 0, failed: false }
   const today = dayjs().format('YYYY-MM-DD')
   const items = []
   const skipped = []
   let failed = false
+  let waiting = 0
   for (const plan of plans) {
     for (const d of dueDatesOf(plan, today)) {
       // 本地查重：同基金同应投日已有一笔买入（含手动补录）→ 视为已记，推进 lastRun
@@ -94,7 +96,11 @@ export async function runSipAutoRecord() {
         failed = true
         break // 网络失败：本次停止该计划，lastRun 未推进，下次打开重试
       }
-      if (nav.pending) break // 应投日净值未公布：等下次打开按真实净值记，不暂估
+      if (nav.pending) {
+        // 应投日净值未公布：等下次打开按真实净值记，不暂估
+        waiting++
+        break
+      }
       const { shares, fee } = subscribeSplit(plan.amount, plan.rate ?? settings.fundFee.buy, nav.nav)
       await portfolio.addTrade({
         date: d,
@@ -120,4 +126,5 @@ export async function runSipAutoRecord() {
   if (items.length || skipped.length || failed) {
     await settings.saveSipNotice({ ts: Date.now(), items, skipped, failed })
   }
+  return { plans: plans.length, recorded: items.length, skipped: skipped.length, waiting, failed }
 }

@@ -401,7 +401,7 @@ function sipFreqText(p) {
   return `每月 ${p.day} 日`
 }
 
-// 重新核算：清空 lastRun 全量重算（自查/多设备异常后的自救入口）
+// 重新核算：清空 lastRun 全量重算（自查/多设备异常后的自救入口），完成后弹窗诊断结果
 async function sipRecalc() {
   try {
     await ElMessageBox.confirm(
@@ -413,8 +413,21 @@ async function sipRecalc() {
     return
   }
   await settings.resetSipRuns()
-  await runSipAutoRecord()
-  ElMessage.success('已重新核算，结果请看总览顶部提示条')
+  const r = await runSipAutoRecord()
+  if (!r.plans) {
+    await ElMessageBox.alert(
+      '当前没有启用中的定投计划。如果你之前添加过，说明计划数据已被云同步覆盖回滚，请重新添加（重新添加前建议先在「账户同步 → 立即同步」里做一次方向确认）。',
+      '诊断结果',
+      { confirmButtonText: '知道了' }
+    )
+    return
+  }
+  await ElMessageBox.alert(
+    `启用计划 ${r.plans} 个：本次自动记录 ${r.recorded} 期、该日已有记录跳过 ${r.skipped} 期、等待净值公布 ${r.waiting} 期${r.failed ? '、部分期次取净值失败（下次打开自动重试）' : ''}。` +
+      (r.recorded ? '\n\n详情见总览顶部提示条。' : ''),
+    '重新核算结果',
+    { confirmButtonText: '知道了' }
+  )
 }
 
 // ===== 批量添加：一篮子基金共用周期，每只金额可不同 =====
