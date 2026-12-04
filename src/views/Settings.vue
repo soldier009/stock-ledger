@@ -6,6 +6,7 @@ import dayjs from 'dayjs'
 import { usePortfolioStore } from '../stores/portfolio'
 import { useSettingsStore } from '../stores/settings'
 import { searchFunds, fetchFundInfo } from '../services/fund'
+import { runSipAutoRecord } from '../services/sip'
 import { Delete } from '@element-plus/icons-vue'
 import { exportBytes, listLocalSnapshots, getLocalSnapshotBytes, listCloudArchives } from '../db'
 import { exportExcel, exportPdf, buildReportData } from '../services/export'
@@ -398,6 +399,22 @@ function sipFreqText(p) {
   if (p.freq === 'daily') return '每天'
   if (p.freq === 'weekly') return `每周${(WEEKDAYS.find((w) => w.v === Number(p.weekday)) || {}).label || ''}`
   return `每月 ${p.day} 日`
+}
+
+// 重新核算：清空 lastRun 全量重算（自查/多设备异常后的自救入口）
+async function sipRecalc() {
+  try {
+    await ElMessageBox.confirm(
+      '将清空各计划的「已记至」进度，并按计划从创建日全量重算。已有记录的期次会自动跳过，不会重复记账。',
+      '重新核算定投',
+      { type: 'info', confirmButtonText: '重新核算', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  await settings.resetSipRuns()
+  await runSipAutoRecord()
+  ElMessage.success('已重新核算，结果请看总览顶部提示条')
 }
 
 // ===== 批量添加：一篮子基金共用周期，每只金额可不同 =====
@@ -1007,6 +1024,7 @@ function commitRenamePurpose(oldTag) {
               <div class="row gap8" style="margin-top: 12px">
                 <el-button type="primary" @click="sipAdd">添加定投计划</el-button>
                 <el-button @click="sipBatching = true">批量添加</el-button>
+                <el-button v-if="settings.sipPlans.length" text @click="sipRecalc">重新核算</el-button>
               </div>
             </template>
 

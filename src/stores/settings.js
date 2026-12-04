@@ -190,6 +190,12 @@ export const useSettingsStore = defineStore('settings', {
       const plans = this.sipPlans.map((p) => (p.id === planId && (!p.lastRun || date > p.lastRun) ? { ...p, lastRun: date } : p))
       await this.saveSipPlans(plans)
     },
+    /** 云端下载回滚本地后调用：清空所有计划的 lastRun，让补记全量重算（以本地查重兜底，不双记） */
+    async resetSipRuns() {
+      if (this.sipPlans.some((p) => p.lastRun)) {
+        await this.saveSipPlans(this.sipPlans.map((p) => ({ ...p, lastRun: '' })))
+      }
+    },
 
     async backupNow(silent = false, force = false) {
       if (!this.isGithubReady) {

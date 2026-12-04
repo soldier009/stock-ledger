@@ -332,9 +332,17 @@ onMounted(() => {
     </div>
 
     <!-- 定投自动补记提示：点查看跳交易记录核对，关闭后不再显示 -->
-    <div v-if="settings.sipNotice" class="card sip-banner">
+    <div v-if="settings.sipNotice" class="card sip-banner" :class="{ 'sip-warn': settings.sipNotice.failed }">
       <span style="font-size: 13px">
-        已自动记录 {{ settings.sipNotice.items.length }} 期定投（{{ fmtMoney(sipTotal, 0) }}）
+        <template v-if="settings.sipNotice.items.length">
+          已自动记录 {{ settings.sipNotice.items.length }} 期定投（{{ fmtMoney(sipTotal, 0) }}）
+        </template>
+        <template v-if="settings.sipNotice.skipped && settings.sipNotice.skipped.length">
+          {{ settings.sipNotice.items.length ? '；' : '' }}{{ settings.sipNotice.skipped.length }} 期该日已有记录、跳过（视为已记，未重复生成）
+        </template>
+        <template v-if="settings.sipNotice.failed">
+          {{ settings.sipNotice.items.length || (settings.sipNotice.skipped || []).length ? '；' : '' }}部分期次取净值失败，下次打开自动重试
+        </template>
       </span>
       <div class="row gap8" style="align-items: center">
         <el-button size="small" text type="primary" @click="router.push('/trades')">查看</el-button>
@@ -821,6 +829,11 @@ onMounted(() => {
   margin-bottom: 12px;
   background: #f0fdf4;
   border: 1px solid #bbf7d0;
+}
+/* 有失败时偏警示色 */
+.sip-banner.sip-warn {
+  background: #fffbeb;
+  border-color: #fde68a;
 }
 /* 已清仓记录入口：放在净资产卡片底部，点卡片其他区域仍是净资产走势 */
 .closed-entry {

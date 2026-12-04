@@ -63,6 +63,9 @@ async function autoSync() {
     await portfolio.loadData()
     // 新设备下载云端账本后，日K缓存需要重新补全（本地缓存不带过去）
     portfolio.syncKlines()
+    // 云端备份回滚了本地的交易，可能把「刚自动生成、lastRun 已推进」的定投期次一起回掉；
+    // 清空 lastRun 让补记按创建日全量重算，以本地查重为准（幂等不双记），避免期次永久丢失
+    await settings.resetSipRuns()
     // 云端可能带来了新的定投计划/更旧的 lastRun，下载后重跑补记（内部有查重，幂等）
     runSipAutoRecord().catch(() => {})
   }

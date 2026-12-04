@@ -60,7 +60,10 @@ export function dueDatesOf(plan, todayStr) {
 
 /**
  * 打开 app 时调用：补记所有到期未记的定投期次。
- * 有生成时写入 settings.sipNotice 供总览提示条展示。
+ * 结果写入 settings.sipNotice 供总览提示条展示：
+ * - items：本次自动生成的期次
+ * - skipped：因「该日已有一笔买入」（含手动补录）而跳过的期次——不提示会让人以为漏记了
+ * - failed：取确认净值失败（网络/接口异常），本期未记，下次打开自动重试
  */
 export async function runSipAutoRecord() {
   const settings = useSettingsStore()
@@ -71,6 +74,8 @@ export async function runSipAutoRecord() {
   if (!plans.length) return
   const today = dayjs().format('YYYY-MM-DD')
   const items = []
+  const skipped = []
+  let failed = false
   for (const plan of plans) {
     for (const d of dueDatesOf(plan, today)) {
       // 本地查重：同基金同应投日已有一笔买入（含手动补录）→ 视为已记，推进 lastRun
@@ -78,6 +83,7 @@ export async function runSipAutoRecord() {
         (t) => t.market === 'O' && t.code === plan.code && t.date === d && t.type === 'buy'
       )
       if (dup) {
+        skipped.push({ date: d, code: plan.code, name: plan.name || plan.code, amount: plan.amount })
         await settings.markSipRun(plan.id, d)
         continue
       }
@@ -85,6 +91,7 @@ export async function runSipAutoRecord() {
       try {
         nav = await resolveConfirmNav(plan.code, d)
       } catch {
+        failed = true
         break // 网络失败：本次停止该计划，lastRun 未推进，下次打开重试
       }
       if (nav.pending) break // 应投日净值未公布：等下次打开按真实净值记，不暂估
@@ -110,5 +117,7 @@ export async function runSipAutoRecord() {
       items.push({ date: d, code: plan.code, name: plan.name || plan.code, amount: plan.amount })
     }
   }
-  if (items.length) await settings.saveSipNotice({ ts: Date.now(), items })
+  if (items.length || skipped.length || failed) {
+    await settings.saveSipNotice({ ts: Date.now(), items, skipped, failed })
+  }
 }
