@@ -424,9 +424,12 @@ async function sipRecalc() {
   }
   await ElMessageBox.alert(
     `启用计划 ${r.plans} 个：本次自动记录 ${r.recorded} 期、该日已有记录跳过 ${r.skipped} 期、等待净值公布 ${r.waiting} 期${r.failed ? '、部分期次取净值失败（下次打开自动重试）' : ''}。` +
+      (r.waitingList && r.waitingList.length
+        ? '\n\n等待中的期次：\n' + r.waitingList.map((w) => `${w.name}（${w.code}）· 应投日 ${w.date} · 该基金净值目前只公布到 ${w.latest}`).join('\n')
+        : '') +
       (r.recorded ? '\n\n详情见总览顶部提示条。' : ''),
     '重新核算结果',
-    { confirmButtonText: '知道了' }
+    { confirmButtonText: '知道了', customStyle: { maxWidth: '90vw', whiteSpace: 'pre-wrap' } }
   )
 }
 

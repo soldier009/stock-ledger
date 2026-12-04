@@ -72,12 +72,13 @@ export async function runSipAutoRecord() {
   const plans = (settings.sipPlans || []).filter(
     (p) => p.enabled && /^\d{6}$/.test(p.code) && Number(p.amount) > 0
   )
-  if (!plans.length) return { plans: 0, recorded: 0, skipped: 0, waiting: 0, failed: false }
+  if (!plans.length) return { plans: 0, recorded: 0, skipped: 0, waiting: 0, waitingList: [], failed: false }
   const today = dayjs().format('YYYY-MM-DD')
   const items = []
   const skipped = []
   let failed = false
   let waiting = 0
+  const waitingList = []
   for (const plan of plans) {
     for (const d of dueDatesOf(plan, today)) {
       // 本地查重：同基金同应投日已有一笔买入（含手动补录）→ 视为已记，推进 lastRun
@@ -99,6 +100,7 @@ export async function runSipAutoRecord() {
       if (nav.pending) {
         // 应投日净值未公布：等下次打开按真实净值记，不暂估
         waiting++
+        waitingList.push({ date: d, code: plan.code, name: plan.name || plan.code, latest: nav.date })
         break
       }
       const { shares, fee } = subscribeSplit(plan.amount, plan.rate ?? settings.fundFee.buy, nav.nav)
@@ -126,5 +128,5 @@ export async function runSipAutoRecord() {
   if (items.length || skipped.length || failed) {
     await settings.saveSipNotice({ ts: Date.now(), items, skipped, failed })
   }
-  return { plans: plans.length, recorded: items.length, skipped: skipped.length, waiting, failed }
+  return { plans: plans.length, recorded: items.length, skipped: skipped.length, waiting, waitingList, failed }
 }
