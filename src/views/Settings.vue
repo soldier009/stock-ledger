@@ -360,8 +360,17 @@ function sipEdit(p) {
   Object.assign(sipForm, sipEmptyForm(), { ...p, day: p.day || 8, weekday: p.weekday ?? 1 })
   sipEditing.value = true
 }
+// 场内基金（深市 ETF 15/16、LOF 16；沪市 ETF 50/51/56/58、LOF 50）没有「申购确认净值」，
+// 定投自动补记按确认净值折份额的模型不适用，直接拦截并提示
+function isInnerFund(code) {
+  return /^(15|16|50|51|56|58)\d{4}$/.test(String(code))
+}
+function innerFundMsg(code) {
+  return `${code} 是场内基金（ETF/LOF），场内买入按市价即时成交，不适用场外定投自动补记。请在交易里手动记买入；若你定投的是它的场外联接基金，请改用联接基金的 6 位代码`
+}
 async function sipSave() {
   if (!/^\d{6}$/.test(sipForm.code)) return ElMessage.warning('请先选择基金（搜索或直接输入 6 位代码）')
+  if (isInnerFund(sipForm.code)) return ElMessage.warning(innerFundMsg(sipForm.code))
   if (!(Number(sipForm.amount) > 0)) return ElMessage.warning('请填写每期金额')
   const list = [...settings.sipPlans]
   if (sipForm.id) {
@@ -507,6 +516,8 @@ async function applyBatchPaste() {
   }
 }
 async function saveSipBatch() {
+  const inner = batchRows.value.find((r) => /^\d{6}$/.test(r.code) && isInnerFund(r.code))
+  if (inner) return ElMessage.warning(innerFundMsg(inner.code))
   const valid = batchRows.value.filter((r) => /^\d{6}$/.test(r.code) && Number(r.amount) > 0)
   if (!valid.length) return ElMessage.warning('请至少填一行「基金 + 金额」')
   const created = dayjs().format('YYYY-MM-DD')
