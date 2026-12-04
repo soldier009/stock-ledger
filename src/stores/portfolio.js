@@ -673,6 +673,18 @@ export const usePortfolioStore = defineStore('portfolio', {
       const by = this.klineCache.bySymbol
       let jobs = []
       for (const [key, r] of this._requiredSymbols()) {
+        // 场外基金走历史净值（下方 fundJobs 分支）：净值接口全量返回且带 12h 缓存，
+        // 不套用股票日K的「段缺口/放弃计数」逻辑 —— 那套逻辑下之前拉空过的基金
+        // 会带着 (ok:true, days:[]) 的旧标记永远跳过，净值永远灌不进去。
+        // 规则：缓存里没有价格，或今天还没灌过，就发一个 job
+        if (r.market === 'O') {
+          const meta = by[key]
+          const hasBars = meta && meta.days && meta.days.length
+          if (force || !hasBars || (meta.updated || '') < today) {
+            jobs.push({ key, market: 'O', code: r.code, from: r.first, full: true })
+          }
+          continue
+        }
         const meta = by[key]
         const days = (meta && meta.days) || []
         // 是否已请求过覆盖首建仓日的整段，且来源判定完整（缺口不在已取区间内部）
