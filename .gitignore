@@ -16,6 +16,7 @@ vite-dev.log
 
 dev.log
 dev.err
+.dev-server.log
 dist_bak/
 generated-images/
 _explain/
