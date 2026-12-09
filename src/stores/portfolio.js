@@ -62,6 +62,25 @@ function dayAfter(dateStr) {
   return fmtDay(d)
 }
 
+// 两个日期之间相差的自然天数（to - from）
+function dayDiff(fromStr, toStr) {
+  const a = new Date(fromStr + 'T00:00:00').getTime()
+  const b = new Date(toStr + 'T00:00:00').getTime()
+  return Math.round((b - a) / 86400000)
+}
+
+// 打新中签（win）标的的覆盖起点：中签到上市之间的空档本来就没有行情，
+// 不该算成「历史缺失」。缓存里首个 bar 落在中签日之后、且间隔在 60 天内
+// （新股/新债上市不会拖太久）时，用首个 bar 的日期作为有效覆盖起点；
+// 否则退回原起点（走既有的 missing/partial 逻辑）。
+function effFirst(r, days) {
+  if (r.firstType !== 'win') return r.first
+  const since = days.length ? days[0][0] : ''
+  if (!since) return r.first
+  if (since >= r.origFirst && dayDiff(r.origFirst, since) <= 60) return since
+  return r.first
+}
+
 export const usePortfolioStore = defineStore('portfolio', {
   state: () => ({
     ready: false,
@@ -105,6 +124,16 @@ export const usePortfolioStore = defineStore('portfolio', {
     // 历史已覆盖、但最近几个交易日没跟上的股票：它既不算 missing（历史是齐的），
     // 又会让净值曲线少掉最近的点、「今日变化」变成跨天累计值，所以要单独列出来给个补救入口
     klineStale: [],
+    // 停牌中的股票：日线停在停牌前最后一个交易日，不是「数据落后」，重试也没用，
+    // 所以单独归类，只说明情况、不给「补全」入口
+    klineSuspended: [],
+    // 正在按需探测「已清仓标的」的停牌状态（行情未覆盖到它们，需要单独取一次）
+    probingSuspended: false,
+    // 已清仓标的的停牌结论：{ 'A:113681': true }，按天缓存（suspendFlagsDay）
+    suspendFlags: {},
+    suspendFlagsDay: '',
+    // 停牌探测次数（防止对已退市、查不到行情的标的反复请求）
+    suspendProbeTries: {},
     // 需要整段历史补全（首次/换设备，缓存里全无数据）时阻断日历显示，避免残缺数字上屏
     klineBlocking: false,
     // 本轮补全进度
@@ -426,6 +455,8 @@ export const usePortfolioStore = defineStore('portfolio', {
       this.recomputeDailyHolding()
       // 依据当前缓存与交易记录更新缺失清单；随后后台自动补齐（不阻塞首屏）
       this._finishKlineSync()
+      // 行情还没刷新（quotes 为空），此时无法判定停牌，先按「数据落后」显示，
+      // 待行情到位后由 _probeSuspended 重新归类
       this.syncKlines()
     },
 
@@ -554,14 +585,20 @@ export const usePortfolioStore = defineStore('portfolio', {
       return holdingSeries(this.trades, currentPrices, this.rates, today, this.klineCache.bySymbol, market, code)
     },
 
-    // 依据交易记录得出需要的股票清单：{ key: { market, code, name, first(最早建仓日), initial? } }
+    // 依据交易记录得出需要的股票清单：
+    // { key: { market, code, name, first(最早建仓日), origFirst(未被回拉的最早交易日),
+    //          firstType(最早那笔交易的类型), initial? } }
     _requiredSymbols() {
       const map = new Map()
       for (const t of this.trades) {
         const key = t.market + ':' + t.code
         const r = map.get(key)
         if (r) {
-          if (t.date < r.first) r.first = t.date
+          if (t.date < r.first) {
+            r.first = t.date
+            r.origFirst = t.date
+            r.firstType = t.type
+          }
           if (t.origin === 'initial' && (t.type === 'buy' || t.type === 'rights' || t.type === 'win'))
             r.initial = true
           if (!r.name && t.name) r.name = t.name
@@ -571,6 +608,8 @@ export const usePortfolioStore = defineStore('portfolio', {
             code: t.code,
             name: t.name || t.code,
             first: t.date,
+            origFirst: t.date,
+            firstType: t.type,
             initial: !!(t.origin === 'initial' && (t.type === 'buy' || t.type === 'rights' || t.type === 'win'))
           })
         }
@@ -603,6 +642,7 @@ export const usePortfolioStore = defineStore('portfolio', {
       const missing = []
       const partial = []
       const stale = []
+      const suspended = []
       // 最近一个「理应已有收盘/净值」的工作日：股票/可转债按 T+1，场外基金（含 QDII）
       // 净值公布普遍晚一天，按 T+2，避免正常延迟被误判为落后。今天还在盘中时数据源
       // 多半没出当日数据，所以退到上一个/上两个工作日再比。
@@ -620,13 +660,23 @@ export const usePortfolioStore = defineStore('portfolio', {
       for (const [key, r] of this._requiredSymbols()) {
         const meta = by[key]
         const days = (meta && meta.days) || []
-        // 是否已请求过覆盖首建仓日的整段（不只是"拿到过一点数据"）
-        const tried = !!(meta && meta.ok === true && meta.from && meta.from <= r.first)
-        // 数据源给得出的最早日期是否已覆盖首建仓日
+        // 「理应覆盖到的最早日期」：打新中签的标的，中签日到上市日之间本来就没有行情，
+        // 不能拿中签日当基准去判定历史缺失（否则会误报成 partial）
+        const need = effFirst(r, days)
+        // 是否已请求过覆盖该基准日的整段（不只是"拿到过一点数据"）
+        const tried = !!(meta && meta.ok === true && meta.from && meta.from <= need)
+        // 数据源给得出的最早日期是否已覆盖该基准日
         const since = days.length ? days[0][0] : null
-        const covered = !!since && since <= r.first
+        const covered = !!since && since <= need
         if (!covered) {
           const item = { key, market: r.market, code: r.code, name: r.name, since }
+          if (r.firstType === 'win' && !since) {
+            // 中签但还没上市（或数据源还没放出上市后的行情）：等它上市后自动补齐，
+            // 不算缺失、也不给「补全」入口（点了也没有行情）
+            item.pending = true
+            partial.push(item)
+            continue
+          }
           // 请求过但给不出那么早，且已试够次数 —— 认定数据源本身没有，不再算缺失
           if (tried && (Number(meta.tries) || 0) >= KLINE_GIVEUP_TRIES) partial.push(item)
           else missing.push(item)
@@ -637,21 +687,72 @@ export const usePortfolioStore = defineStore('portfolio', {
         const lastBar = days.length ? days[days.length - 1][0] : ''
         const expect = r.market === 'O' ? expectFund : expectStock
         if (lastBar && lastBar < expect) {
-          stale.push({ key, market: r.market, code: r.code, name: r.name, last: lastBar })
+          const item = { key, market: r.market, code: r.code, name: r.name, last: lastBar }
+          // 停牌：日线停在停牌前最后一个交易日，不是「数据落后」，重试也没用 ——
+          // 单独归类，只说明情况、不给「补全」入口
+          if (this._isSuspended(key)) suspended.push(item)
+          else stale.push(item)
         }
       }
-      return { missing, partial, stale }
+      return { missing, partial, stale, suspended }
+    },
+
+    // 该标的当前是否停牌：
+    // - 在持仓里：直接看实时行情的停牌标志（腾讯 p[40]='S'）
+    // - 已清仓：行情不覆盖，用按天缓存的探测结论（suspendFlags）
+    _isSuspended(key) {
+      const q = this.quotes[key]
+      if (q && q.suspended) return true
+      return this.suspendFlags[key] === true
     },
 
     // 一次同步结束后核算最终状态（不发起网络请求）
     _finishKlineSync() {
-      const { missing, partial, stale } = this._klineStatus()
+      const { missing, partial, stale, suspended } = this._klineStatus()
       this.klineMissing = missing
       this.klinePartial = partial
       this.klineStale = stale
+      this.klineSuspended = suspended
       // 只有暂时拿不到的才算 missing；partial 属于数据源本身没有，不阻断日历
       this.klineState = missing.length ? 'missing' : 'ready'
       this.klineBlocking = false
+    },
+
+    /**
+     * 停牌标志只存在于实时行情里（腾讯 p[40]='S'），而行情只覆盖当前持仓。
+     * 已清仓的标的（典型就是停牌后卖掉的转债，如镇洋转债）拿不到这个标志，
+     * 会被误判成「数据落后」，并给出点了也没用的「补全」入口。
+     * 这里按需补取一次行情来判定，结果按天缓存（停牌状态可能变化，隔天重探）。
+     */
+    async _probeSuspended() {
+      if (this.probingSuspended) return
+      this.probingSuspended = true
+      const today = fmtDay(new Date())
+      try {
+        // 跨天重置：昨天的停牌结论不能直接沿用
+        if (this.suspendFlagsDay !== today) {
+          this.suspendFlagsDay = today
+          this.suspendFlags = {}
+          this.suspendProbeTries = {}
+        }
+        const { stale } = this._klineStatus()
+        const targets = stale.filter(
+          (x) => x.market === 'A' && this.suspendFlags[x.key] === undefined && (this.suspendProbeTries[x.key] || 0) < 2
+        )
+        if (!targets.length) return
+        for (const x of targets) this.suspendProbeTries[x.key] = (this.suspendProbeTries[x.key] || 0) + 1
+        const q = await fetchQuotes(targets.map((x) => ({ market: x.market, code: x.code })))
+        for (const x of targets) {
+          const hit = q[x.key]
+          this.suspendFlags[x.key] = !!(hit && hit.suspended)
+        }
+        // 拿到标志后重新归类：确实停牌的从 stale 挪到 suspended（界面不再给「补全」）
+        this._finishKlineSync()
+      } catch {
+        /* 探测失败就保持原状（仍按「数据落后」处理，可重试） */
+      } finally {
+        this.probingSuspended = false
+      }
     },
 
     /**
@@ -667,6 +768,8 @@ export const usePortfolioStore = defineStore('portfolio', {
         if (!this.trades.length) {
           this.klineMissing = []
           this.klinePartial = []
+          this.klineStale = []
+          this.klineSuspended = []
           this.klineState = 'ready'
           this.klineBlocking = false
         }
@@ -693,40 +796,45 @@ export const usePortfolioStore = defineStore('portfolio', {
         }
         const meta = by[key]
         const days = (meta && meta.days) || []
-        // 是否已请求过覆盖首建仓日的整段，且来源判定完整（缺口不在已取区间内部）
-        const tried = !!(meta && meta.ok === true && meta.from && meta.from <= r.first)
-        // 数据源给得出的最早日期是否已覆盖首建仓日
-        const covered = !!(days.length && days[0][0] <= r.first)
+        // 「理应覆盖到的最早日期」：中签到上市之间的空档本就没有行情，
+        // 用首个 bar 日期作为有效起点，否则会一直当成"缺历史"而反复整段重试
+        const need = effFirst(r, days)
+        // 是否已请求过覆盖该基准日的整段，且来源判定完整（缺口不在已取区间内部）
+        const tried = !!(meta && meta.ok === true && meta.from && meta.from <= need)
+        // 数据源给得出的最早日期是否已覆盖该基准日
+        const covered = !!(days.length && days[0][0] <= need)
+        // 停牌中的标的：日线停在停牌前最后一个交易日，重复拉取不会有新数据
+        const suspended = this._isSuspended(key)
         if (force) {
           // 手动「补全」：绕开「每天只拉一次」的限制 —— 否则只要今天请求过就不再发，
           // 点了按钮也不会有任何反应。没有整段缓存的拉整段，其余从最后一根往后增量
           const lastBar = days.length ? days[days.length - 1][0] : ''
           if (!tried) {
-            jobs.push({ key, market: r.market, code: r.code, from: r.first, full: true })
-          } else if (lastBar && lastBar < today) {
+            jobs.push({ key, market: r.market, code: r.code, from: need, full: true })
+          } else if (lastBar && lastBar < today && !suspended) {
             jobs.push({ key, market: r.market, code: r.code, from: dayAfter(lastBar), full: false })
           }
           continue
         }
         if (!tried) {
           // 从没请求过整段：从最早建仓日拉到现在（含旧缓存缺 ok 标记的一次性修复）
-          jobs.push({ key, market: r.market, code: r.code, from: r.first, full: true })
+          jobs.push({ key, market: r.market, code: r.code, from: need, full: true })
           continue
         }
         if (!covered) {
           const tries = Number(meta.tries) || 0
           if (tries < KLINE_GIVEUP_TRIES) {
             // 数据源给不出那么早，但还没试够次数：再试，可能是暂时失败
-            jobs.push({ key, market: r.market, code: r.code, from: r.first, full: true })
+            jobs.push({ key, market: r.market, code: r.code, from: need, full: true })
           } else if (!isWeekend && meta.updated < today) {
             // 已认定数据源本身没有（新股未上市等）：不再每次打开都整段重拉，
             // 每天最多再试一次，这样新股上市后能自动补上而无需用户操作
-            jobs.push({ key, market: r.market, code: r.code, from: r.first, full: true, quiet: true })
+            jobs.push({ key, market: r.market, code: r.code, from: need, full: true, quiet: true })
           }
           continue
         }
         // 已覆盖：只增量补当天（交易日才拉；周末交给下一次）
-        if (!isWeekend && meta.updated < today) {
+        if (!isWeekend && !suspended && meta.updated < today) {
           const lastBar = days.length ? days[days.length - 1][0] : ''
           if (lastBar && lastBar < today) {
             const after = dayAfter(lastBar)
@@ -737,6 +845,7 @@ export const usePortfolioStore = defineStore('portfolio', {
       if (!jobs.length) {
         this.klineError = ''
         this._finishKlineSync()
+        this._probeSuspended()
         return
       }
 
@@ -846,6 +955,7 @@ export const usePortfolioStore = defineStore('portfolio', {
       } finally {
         this.klineSyncing = false
         this._finishKlineSync()
+        this._probeSuspended()
       }
     },
 
@@ -886,6 +996,10 @@ export const usePortfolioStore = defineStore('portfolio', {
       this.klineMissing = []
       this.klinePartial = []
       this.klineStale = []
+      this.klineSuspended = []
+      this.suspendProbeTries = {}
+      this.suspendFlags = {}
+      this.suspendFlagsDay = ''
       this.klineTotal = 0
       this.klineFetched = 0
       await this.syncKlines(true)
@@ -1282,6 +1396,11 @@ export const usePortfolioStore = defineStore('portfolio', {
       this.klineState = 'idle'
       this.klineMissing = []
       this.klinePartial = []
+      this.klineStale = []
+      this.klineSuspended = []
+      this.suspendProbeTries = {}
+      this.suspendFlags = {}
+      this.suspendFlagsDay = ''
       this.klineBlocking = false
       this.klineTotal = 0
       this.klineFetched = 0

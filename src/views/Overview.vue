@@ -213,7 +213,14 @@ const kCal = computed(() => {
   }
   if (p.klineState === 'idle') return { kind: 'loading', total: 0, done: 0 }
   // 可重试的缺失 + 数据源本身没有的（后者重试也没用）+ 日线没跟上的（可手动补全）
-  return { kind: 'ok', missing: p.klineMissing, partial: p.klinePartial, stale: p.klineStale }
+  // + 停牌中的（日线停在停牌前，重拉也不会有新数据，只说明不给按钮）
+  return {
+    kind: 'ok',
+    missing: p.klineMissing,
+    partial: p.klinePartial,
+    stale: p.klineStale,
+    suspended: p.klineSuspended
+  }
 })
 
 function hPrevMonth() { hDate.value = hDate.value.subtract(1, 'month') }
@@ -694,11 +701,20 @@ onMounted(() => {
           >
         </div>
 
+        <!-- 停牌中：日线停在停牌前最后一个交易日，不是「数据落后」，重拉也不会有新数据 ——
+             只说明情况，不给「补全」入口 -->
+        <div v-if="kCal.suspended.length" class="h-note">
+          <div v-for="x in kCal.suspended" :key="x.key" class="h-note-item">
+            <b>{{ x.name || x.code }}</b> 停牌中，日线停留在 {{ x.last }}，期间涨跌不计入日历
+          </div>
+        </div>
+
         <!-- 数据源本身没有：重试也不会有，只说明，不给按钮 -->
         <div v-if="kCal.partial.length" class="h-note">
           <div v-for="x in kCal.partial" :key="x.key" class="h-note-item">
             <b>{{ x.name || x.code }}</b>
-            <template v-if="x.since">数据源仅有 {{ x.since }} 起的价格</template>
+            <template v-if="x.pending">尚未上市，上市后会自动补齐</template>
+            <template v-else-if="x.since">数据源仅有 {{ x.since }} 起的价格</template>
             <template v-else>数据源暂无价格数据</template>
             ，此前盈亏未计入日历
           </div>

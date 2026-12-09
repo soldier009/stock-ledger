@@ -48,7 +48,10 @@ function parseTencent(raw) {
     high: parseFloat(p[33]) || null,
     low: parseFloat(p[34]) || null,
     changePct: parseFloat(p[32]) || null,
-    time: p[30] || ''
+    time: p[30] || '',
+    // 停牌标志位（p[40] 为 'S'）：停牌期间仍返回停牌前最后价格，
+    // 所以价格字段照常有效，但日线不会更新，界面要单独提示而不是当成"数据落后"
+    suspended: p.length > 40 && p[40] === 'S'
   }
 }
 
