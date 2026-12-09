@@ -603,15 +603,20 @@ export const usePortfolioStore = defineStore('portfolio', {
       const missing = []
       const partial = []
       const stale = []
-      // 最近一个「理应已有收盘」的工作日。今天还在盘中时数据源多半没出当日 K，
-      // 所以退到上一个工作日再比，免得刚开盘就把所有股票都判成落后
-      const expect = (() => {
+      // 最近一个「理应已有收盘/净值」的工作日：股票/可转债按 T+1，场外基金（含 QDII）
+      // 净值公布普遍晚一天，按 T+2，避免正常延迟被误判为落后。今天还在盘中时数据源
+      // 多半没出当日数据，所以退到上一个/上两个工作日再比。
+      const weekdayAgo = (n) => {
         const x = new Date()
+        let left = n
         do {
           x.setDate(x.getDate() - 1)
-        } while (x.getDay() === 0 || x.getDay() === 6)
+          if (x.getDay() !== 0 && x.getDay() !== 6) left--
+        } while (left > 0)
         return fmtDay(x)
-      })()
+      }
+      const expectStock = weekdayAgo(1)
+      const expectFund = weekdayAgo(2)
       for (const [key, r] of this._requiredSymbols()) {
         const meta = by[key]
         const days = (meta && meta.days) || []
@@ -628,8 +633,9 @@ export const usePortfolioStore = defineStore('portfolio', {
           continue
         }
         // 历史齐了但最近没跟上：日历会停在几天前，「今日变化」也会跨天累计。
-        // 它不属于 missing，单独归类好让界面给出「补全」入口
+        // 它不属于 missing，单独归类好让界面给出「补全」入口。场外基金按 T+2 判断。
         const lastBar = days.length ? days[days.length - 1][0] : ''
+        const expect = r.market === 'O' ? expectFund : expectStock
         if (lastBar && lastBar < expect) {
           stale.push({ key, market: r.market, code: r.code, name: r.name, last: lastBar })
         }
@@ -746,13 +752,14 @@ export const usePortfolioStore = defineStore('portfolio', {
         let changed = false
         // 场外基金：股票日K数据源（腾讯/东财）不覆盖，改用历史净值序列灌入缓存
         // （与日K同构的 [日期, 单位净值]，日历盈亏/当日变化即自然覆盖场外基金）。
-        // getNavHistory 自带 12h 缓存与串行锁，全量返回，直接整体覆盖无需 merge
+        // getNavHistory 自带 12h 缓存与串行锁，全量返回，直接整体覆盖无需 merge；
+        // 手动补全（force）时跳过缓存，立即拉取刚公布的最新净值
         const fundJobs = jobs.filter((j) => j.market === 'O')
         if (fundJobs.length) {
           jobs = jobs.filter((j) => j.market !== 'O')
           for (const job of fundJobs) {
             try {
-              const map = await getNavHistory(job.code)
+              const map = await getNavHistory(job.code, force)
               const days = Object.keys(map)
                 .sort()
                 .filter((d) => d >= job.from)
