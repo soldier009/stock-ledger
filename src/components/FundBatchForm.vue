@@ -188,6 +188,8 @@ async function submit() {
         fee,
         tax: 0,
         amount: 0,
+        // 申购按金额录入：存下用户输入的金额，编辑时可原样回填
+        pay_amount: Math.round((Number(p.row.amount) || 0) * 100) / 100,
         no_cash: form.chargeCash ? 0 : 1,
         note: p.pending ? `申购确认中：暂按 ${p.navDate} 净值 ${p.nav} 估算，请确认后核对份额` : '',
         tag: [],

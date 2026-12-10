@@ -1012,8 +1012,8 @@ export const usePortfolioStore = defineStore('portfolio', {
     async addTrade(t) {
       const broker = t.broker || this.defaultBroker
       run(
-        'INSERT INTO trades (date, market, code, name, type, shares, price, fee, tax, amount, note, broker, no_cash) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
-        [t.date, t.market, t.code, t.name || '', t.type, t.shares || 0, t.price || 0, t.fee || 0, t.tax || 0, t.amount || 0, t.note || '', broker, t.no_cash ? 1 : 0]
+        'INSERT INTO trades (date, market, code, name, type, shares, price, fee, tax, amount, pay_amount, note, broker, no_cash) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        [t.date, t.market, t.code, t.name || '', t.type, t.shares || 0, t.price || 0, t.fee || 0, t.tax || 0, t.amount || 0, t.pay_amount || 0, t.note || '', broker, t.no_cash ? 1 : 0]
       )
       const exist = get('SELECT id FROM stocks WHERE market = ? AND code = ?', [t.market, t.code])
       if (exist) {
@@ -1139,8 +1139,8 @@ export const usePortfolioStore = defineStore('portfolio', {
       const keepInitial = !!(oldT && oldT.origin === 'initial')
       const type = keepInitial ? 'buy' : t.type
       run(
-        'UPDATE trades SET date=?, market=?, code=?, name=?, type=?, shares=?, price=?, fee=?, tax=?, amount=?, note=?, broker=?, origin=?, no_cash=? WHERE id=?',
-        [t.date, t.market, t.code, t.name || '', type, t.shares || 0, t.price || 0, t.fee || 0, t.tax || 0, t.amount || 0, t.note || '', broker, keepInitial ? 'initial' : '', t.no_cash ? 1 : 0, id]
+        'UPDATE trades SET date=?, market=?, code=?, name=?, type=?, shares=?, price=?, fee=?, tax=?, amount=?, pay_amount=?, note=?, broker=?, origin=?, no_cash=? WHERE id=?',
+        [t.date, t.market, t.code, t.name || '', type, t.shares || 0, t.price || 0, t.fee || 0, t.tax || 0, t.amount || 0, t.pay_amount || 0, t.note || '', broker, keepInitial ? 'initial' : '', t.no_cash ? 1 : 0, id]
       )
       // 初始建仓对应的自动入金：与买入记录成对联动——
       // 日期 / 券商 / 金额 / 备注（含股票名称）全部跟随，避免“买入某日、入金另一日”或

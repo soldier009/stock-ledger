@@ -42,6 +42,9 @@ CREATE TABLE IF NOT EXISTS trades (
   fee REAL NOT NULL DEFAULT 0,
   tax REAL NOT NULL DEFAULT 0,
   amount REAL NOT NULL DEFAULT 0,
+  -- pay_amount：场外基金申购的「实付金额」（元）。申购按金额录入时它才是用户真实输入，
+  -- 而 shares×price+fee 因份额截断会有分级误差，所以单独存一份用于回填
+  pay_amount REAL NOT NULL DEFAULT 0,
   note TEXT DEFAULT '',
   broker TEXT DEFAULT '',
   origin TEXT DEFAULT '',
@@ -88,6 +91,8 @@ function migrate() {
   try { run('ALTER TABLE trades ADD COLUMN origin TEXT DEFAULT ""') } catch {}
   // 中签「不从券商扣款」标记（老库无此列时为 0 = 照常扣款）
   try { run('ALTER TABLE trades ADD COLUMN no_cash INTEGER DEFAULT 0') } catch {}
+  // 场外基金申购的实付金额：编辑时按金额回填用（老库无此列时为 0，走 shares×price+fee 反推）
+  try { run('ALTER TABLE trades ADD COLUMN pay_amount REAL DEFAULT 0') } catch {}
   try { run('ALTER TABLE cash_flows ADD COLUMN origin TEXT DEFAULT ""') } catch {}
   // ref_id 指向 trades.id：「新建仓」自动生成的入金记录，用这一列精确定位它对应的买入记录，
   // 使两边联动（改金额 / 改日期 / 删除）不再依赖「金额 + 日期」猜测

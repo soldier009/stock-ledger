@@ -115,6 +115,8 @@ export async function runSipAutoRecord() {
         fee,
         tax: 0,
         amount: 0,
+        // 定投按金额申购：存下每期实付金额，编辑时可原样回填
+        pay_amount: Math.round((Number(plan.amount) || 0) * 100) / 100,
         no_cash: plan.noCash ? 1 : 0,
         note: '定投',
         tag: [],

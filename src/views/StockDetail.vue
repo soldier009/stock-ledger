@@ -356,6 +356,11 @@ async function submitQuick() {
       fee,
       tax: Number(quick.tax) || 0,
       amount: 0,
+      // 场外基金申购按金额录入：把用户输入的金额存下来，编辑时才能原样回填
+      pay_amount:
+        isFund.value && quick.type === 'buy'
+          ? Math.round((Number(quick.amount) || 0) * 100) / 100
+          : 0,
       no_cash: quick.type === 'sell' && quick.noCash ? 1 : 0,
       note:
         (isFund.value && fundNav.pending ? '确认中：暂按 ' + fundNav.navDate + ' 净值估算，请确认后核对份额' : '') +
