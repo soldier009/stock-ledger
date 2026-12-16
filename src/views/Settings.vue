@@ -340,6 +340,9 @@ function sipEmptyForm() {
 }
 const sipEditing = ref(false)
 const sipForm = reactive(sipEmptyForm())
+// 新建时的「当天生效」开关：true=创建日当天算第 1 期；false=首期顺延到下一个应投日。
+// 存下后不能改，所以编辑入口不暴露该开关（见 sipSave：编辑时保留原值）。
+const sipStartFromToday = ref(true)
 
 const sipCache = ref({})
 async function sipSearch(kw, cb) {
@@ -360,10 +363,14 @@ function sipPick(item) {
 
 function sipAdd() {
   Object.assign(sipForm, sipEmptyForm())
+  sipStartFromToday.value = true
   sipEditing.value = true
 }
 function sipEdit(p) {
-  Object.assign(sipForm, sipEmptyForm(), { ...p, day: p.day || 8, weekday: p.weekday ?? 1 })
+  // 编辑不暴露「当天生效」开关：把该字段从表单里剔除，保存时原计划的值原样保留
+  const { startFromToday, ...rest } = p || {}
+  Object.assign(sipForm, sipEmptyForm(), { ...rest, day: p.day || 8, weekday: p.weekday ?? 1 })
+  sipStartFromToday.value = startFromToday !== false
   sipEditing.value = true
 }
 // 场内基金（深市 ETF 15/16、LOF 16；沪市 ETF 50/51/56/58、LOF 50）没有「申购确认净值」，
@@ -426,6 +433,7 @@ async function sipSave() {
   const list = [...settings.sipPlans]
   if (sipForm.id) {
     const i = list.findIndex((p) => p.id === sipForm.id)
+    // 编辑不改动首期口径：startFromToday 不在表单里，原值原样保留
     if (i >= 0) list[i] = { ...list[i], ...sipForm }
   } else {
     list.push({
@@ -433,7 +441,9 @@ async function sipSave() {
       id: 'sip_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
       created: dayjs().format('YYYY-MM-DD'),
       enabled: true,
-      lastRun: ''
+      lastRun: '',
+      // 当天生效：true=创建日当天算第 1 期；false=首期顺延到下一个应投日
+      startFromToday: sipStartFromToday.value !== false
     })
   }
   await settings.saveSipPlans(list)
@@ -688,12 +698,14 @@ async function comboAddMember(c) {
 }
 
 // ===== 批量添加：一篮子基金共用周期，每只金额可不同 =====
+// batch.startFromToday 与单条表单同一个开关：批量面板一次创建多个计划，
+// 开关对本次创建的全部计划统一生效（样图 n3）。
 const sipBatching = ref(false)
-const batch = reactive({ freq: 'daily', day: 8, weekday: 1, noCash: true })
+const batch = reactive({ freq: 'daily', day: 8, weekday: 1, noCash: true, startFromToday: true })
 const batchRows = ref([{ key: 1, code: '', name: '', amount: null, rate: null }])
 let batchKey = 1
 function resetBatch() {
-  Object.assign(batch, { freq: 'daily', day: 8, weekday: 1, noCash: true })
+  Object.assign(batch, { freq: 'daily', day: 8, weekday: 1, noCash: true, startFromToday: true })
   batchRows.value = [{ key: ++batchKey, code: '', name: '', amount: null, rate: null }]
 }
 function addBatchRow() {
@@ -782,7 +794,9 @@ async function saveSipBatch() {
       noCash: batch.noCash,
       created,
       enabled: true,
-      lastRun: ''
+      lastRun: '',
+      // 当天生效：批量面板的开关对本次创建的全部计划统一生效
+      startFromToday: batch.startFromToday !== false
     })
   }
   await settings.saveSipPlans(list)
@@ -1409,6 +1423,14 @@ function commitRenamePurpose(oldTag) {
                 <el-input-number v-if="batch.freq === 'monthly'" v-model="batch.day" :min="1" :max="31" :controls="false" style="width: 90px" />
                 <span v-if="batch.freq === 'monthly'" class="muted" style="font-size: 12px">日（当月无此日则记在月末）</span>
               </div>
+              <!-- 批量面板的「当天生效」开关：对本次创建的全部计划统一生效 -->
+              <div class="row between" style="margin-bottom: 12px; align-items: flex-start">
+                <div class="flex1">
+                  <div style="font-size: 13px">是否当天生效</div>
+                  <div class="muted" style="font-size: 12px; margin-top: 2px">对本次创建的全部计划统一生效</div>
+                </div>
+                <el-switch v-model="batch.startFromToday" style="margin-top: 2px" />
+              </div>
               <div class="row gap8" style="margin-bottom: 12px">
                 <span style="font-size: 13px; flex: 1">钱从银行卡 / 理财通出（不动券商现金）</span>
                 <el-switch v-model="batch.noCash" />
@@ -1435,6 +1457,9 @@ function commitRenamePurpose(oldTag) {
               </div>
               <div class="muted" style="margin-top: 8px; font-size: 12px">
                 费率留空跟随默认 {{ settings.fundFee.buy }}%；C 类基金（名字以 C 结尾）自动填 0。
+              </div>
+              <div class="muted" style="margin-top: 6px; font-size: 12px">
+                开关默认开启（与现有行为一致）；关闭后仅把第一期顺延到下一个应投日，后续期次不受影响。已有老计划没有这个字段，按原逻辑执行，不受影响。
               </div>
               <div class="row gap8" style="margin-top: 12px; justify-content: flex-end">
                 <el-button @click="sipBatching = false">取消</el-button>
@@ -1475,6 +1500,19 @@ function commitRenamePurpose(oldTag) {
                   <el-option v-for="w in WEEKDAYS" :key="w.v" :label="w.label" :value="w.v" />
                 </el-select>
                 <span v-if="sipForm.freq === 'monthly'" class="muted" style="font-size: 12px">日（当月无此日则记在月末）</span>
+              </div>
+              <!-- 「当天生效」开关：仅新建时显示。存下后不能改首期，所以编辑入口不暴露。 -->
+              <div v-if="!sipForm.id" class="row between" style="margin-bottom: 12px; align-items: flex-start">
+                <div class="flex1">
+                  <div style="font-size: 13px">是否当天生效</div>
+                  <div class="muted" style="font-size: 12px; margin-top: 2px">
+                    开启：今天算第 1 期；关闭：首期从下一个应投日开始
+                  </div>
+                </div>
+                <el-switch v-model="sipStartFromToday" style="margin-top: 2px" />
+              </div>
+              <div v-if="!sipForm.id" class="muted" style="margin: -6px 0 12px; font-size: 12px">
+                该开关只影响第一期的起算日；计划存下后不能改首期，想改需删掉重建。
               </div>
               <div class="row between" style="margin-bottom: 12px">
                 <span style="font-size: 13px">钱从银行卡 / 理财通出（不动券商现金）</span>

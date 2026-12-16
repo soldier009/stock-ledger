@@ -75,13 +75,21 @@ export function collectSipSources(settings) {
   return sources
 }
 
-/** 计划在 (lastRun, today] 内的应投日列表（升序）。无 lastRun 时从计划创建日起算 */
+/**
+ * 计划在 (lastRun, today] 内的应投日列表（升序）。无 lastRun 时从计划创建日起算。
+ *
+ * startFromToday（新建时的「当天生效」开关）：
+ * - 缺省 / true：创建日当天算第 1 期（老计划没有这个字段，按此原逻辑执行）
+ * - false：创建日当天不算，首期顺延到下一个应投日
+ * 只影响第一期；一旦存下（写入计划对象）就不能再改，编辑入口不暴露该开关。
+ */
 export function dueDatesOf(plan, todayStr) {
   const start = plan.lastRun || plan.created
   if (!start) return []
   const dates = []
   if (plan.freq === 'weekly' || plan.freq === 'daily') {
-    let d = dayjs(plan.lastRun ? plan.lastRun : start).add(plan.lastRun ? 1 : 0, 'day')
+    const fromToday = plan.startFromToday !== false
+    let d = dayjs(plan.lastRun ? plan.lastRun : start).add(plan.lastRun ? 1 : fromToday ? 0 : 1, 'day')
     const end = dayjs(todayStr)
     while (!d.isAfter(end) && dates.length < MAX_PERIODS) {
       // daily：每天都投；weekly：只投选定的星期几
@@ -97,7 +105,8 @@ export function dueDatesOf(plan, todayStr) {
   const end = dayjs(todayStr)
   while (y * 12 + m <= end.year() * 12 + end.month() && dates.length < MAX_PERIODS) {
     const cand = monthDay(y, m, day)
-    const ok = plan.lastRun ? cand > plan.lastRun : cand >= plan.created
+    // 首期口径：当天生效 → cand >= created；不生效 → 首期顺延（cand 必须晚于 created）
+    const ok = plan.lastRun ? cand > plan.lastRun : plan.startFromToday === false ? cand > plan.created : cand >= plan.created
     if (ok && !dayjs(cand).isAfter(end)) dates.push(cand)
     m++
     if (m > 11) {
