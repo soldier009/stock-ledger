@@ -293,7 +293,7 @@
     <!-- ============ c2. 组合记本期：一次确认 N 只 ============ -->
     <div class="col" id="c2">
       <h2><span class="tag">组合 ②</span>组合「记本期」：一次确认 N 只</h2>
-      <p class="note">只点一次，组内每只各自取净值、各自折份额；有净值未公布的按暂估记账并标「待核对」。若该期已被自动补记记过，提交时按「同基金 + 同一应投日」查重跳过，不双记。</p>
+      <p class="note">只点一次，组内每只各自取净值、各自折份额；有净值未公布的按暂估记账并标「待核对」，<b>净值公布后（次日）自动按真实净值核对</b>，不用手动改份额。若该期已被自动补记记过，提交时按「同基金 + 同一应投日」查重跳过，不双记。</p>
       <div class="phone">
         <div class="statusbar"><span>9:41</span><span>●●● ▮</span></div>
         <div class="screen">
@@ -321,7 +321,7 @@
               <span class="idx">1</span>
               <div style="flex:1;min-width:0">
                 <div class="cn">易方达蓝筹精选混合</div>
-                <div class="cm">净值 1.8423 · 费率 0.15% · 预计份额 811.29</div>
+                <div class="cm">净值 1.8423 · 费率 0.15% · 预计份额 812.98</div>
               </div>
               <div class="amt">
                 <div class="a1 num" style="font-size:14px">¥1,500</div>
@@ -332,7 +332,7 @@
               <span class="idx">2</span>
               <div style="flex:1;min-width:0">
                 <div class="cn">易方达中证海外互联联接</div>
-                <div class="cm">净值 1.0765 · 费率 0.12% · 预计份额 928.61</div>
+                <div class="cm">净值 1.0765 · 费率 0.12% · 预计份额 927.82</div>
               </div>
               <div class="amt">
                 <div class="a1 num" style="font-size:14px">¥1,000</div>
@@ -343,7 +343,7 @@
               <span class="idx">3</span>
               <div style="flex:1;min-width:0">
                 <div class="cn">广发中证全指医药</div>
-                <div class="cm" style="color:#b45309">11-15 确认净值未公布 · 按最新净值 2.5518 暂估</div>
+                <div class="cm" style="color:#b45309">11-15 确认净值未公布 · 按最新净值 2.5518 暂估 · 次日自动核对</div>
               </div>
               <div class="amt">
                 <div class="a1 num" style="font-size:14px">¥1,500</div>
@@ -367,6 +367,9 @@
           <div class="card">
             <div class="callout">
               ⚠ <b>广发中证全指医药</b> 的 11-15 确认净值尚未公布，本次按暂估净值记账并标记「待核对」；其余 2 只按已确认净值入账。
+            </div>
+            <div class="callout g" style="margin-top:8px">
+              ✓ 净值公布后（次日）<b>自动核对</b>：按确认净值改写净值与份额、清除「待核对」标记、备注留痕，<b>无需手动改</b>。
             </div>
           </div>
 
@@ -499,6 +502,57 @@
 
           <div class="group-hd">
             <span class="badge b">核心资产组合</span>
+            <span>第 12 期 · 3 笔 · ¥4,000</span>
+          </div>
+
+          <div class="trade">
+            <div class="row between">
+              <div>
+                <div class="nm">易方达蓝筹精选混合<span class="plan-tag">核心资产组合 · 第 12 期</span></div>
+                <div class="meta">11-15 · 申购 · 净值 1.8423 · 份额 812.98</div>
+              </div>
+              <div class="amt">
+                <div class="a1 num">¥1,500.00</div>
+                <div class="a2 num">实付 ¥1,500 · 费 ¥2.25</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="trade">
+            <div class="row between">
+              <div>
+                <div class="nm">易方达中证海外互联联接<span class="plan-tag">核心资产组合 · 第 12 期</span></div>
+                <div class="meta">11-15 · 申购 · 净值 1.0765 · 份额 927.82</div>
+              </div>
+              <div class="amt">
+                <div class="a1 num">¥1,000.00</div>
+                <div class="a2 num">实付 ¥1,000 · 费 ¥1.20</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="trade">
+            <div class="row between">
+              <div>
+                <div class="nm">广发中证全指医药<span class="plan-tag">核心资产组合 · 第 12 期</span><span class="badge" style="margin-left:4px">待核对</span></div>
+                <div class="meta">11-15 · 申购 · 暂估净值 2.5518 · 份额 586.93</div>
+              </div>
+              <div class="amt">
+                <div class="a1 num">¥1,500.00</div>
+                <div class="a2 num">实付 ¥1,500 · 费 ¥2.25</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card" style="padding:10px 12px">
+            <div class="callout g">
+              ✓ <b>11-16 净值公布后将自动核对</b>（无需手动操作）<br>
+              到时按确认净值改写这笔的净值与份额、重算费用，「待核对」标记自动清除，并在备注留痕「已按 2026-11-16 净值核对」—— 上一期（第 11 期）就是这条链路的实际样子。
+            </div>
+          </div>
+
+          <div class="group-hd">
+            <span class="badge b">核心资产组合</span>
             <span>第 11 期 · 3 笔 · ¥4,000</span>
           </div>
 
@@ -506,7 +560,7 @@
             <div class="row between">
               <div>
                 <div class="nm">易方达蓝筹精选混合<span class="plan-tag">核心资产组合 · 第 11 期</span></div>
-                <div class="meta">10-15 · 申购 · 净值 1.8423 · 份额 811.29</div>
+                <div class="meta">10-15 · 申购 · 净值 1.7905 · 份额 836.50</div>
               </div>
               <div class="amt">
                 <div class="a1 num">¥1,500.00</div>
@@ -519,7 +573,7 @@
             <div class="row between">
               <div>
                 <div class="nm">易方达中证海外互联联接<span class="plan-tag">核心资产组合 · 第 11 期</span></div>
-                <div class="meta">10-15 · 申购 · 净值 1.0765 · 份额 928.61</div>
+                <div class="meta">10-15 · 申购 · 净值 1.0587 · 份额 943.42</div>
               </div>
               <div class="amt">
                 <div class="a1 num">¥1,000.00</div>
@@ -531,8 +585,9 @@
           <div class="trade">
             <div class="row between">
               <div>
-                <div class="nm">广发中证全指医药<span class="plan-tag">核心资产组合 · 第 11 期</span><span class="badge" style="margin-left:4px">待核对</span></div>
-                <div class="meta">10-15 · 申购 · 暂估净值 2.5518 · 份额 587.75</div>
+                <div class="nm">广发中证全指医药<span class="plan-tag">核心资产组合 · 第 11 期</span><span class="badge g" style="margin-left:4px">已核对</span></div>
+                <div class="meta">10-15 · 申购 · 净值 2.5312 · 份额 591.71</div>
+                <div class="meta" style="color:var(--primary-dark)">已按 2026-10-16 净值核对 · 原暂估 2.5236</div>
               </div>
               <div class="amt">
                 <div class="a1 num">¥1,500.00</div>
@@ -550,7 +605,7 @@
             <div class="row between">
               <div>
                 <div class="nm">易方达蓝筹精选混合<span class="plan-tag">核心资产组合 · 第 10 期</span></div>
-                <div class="meta">09-15 · 申购 · 净值 1.7905 · 份额 833.83</div>
+                <div class="meta">09-15 · 申购 · 净值 1.7682 · 份额 847.04</div>
               </div>
               <div class="amt">
                 <div class="a1 num">¥1,500.00</div>
