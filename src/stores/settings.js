@@ -186,9 +186,9 @@ export const useSettingsStore = defineStore('settings', {
       await persist()
     },
 
-    // ===== 组合定投：存储骨架 + 「单基金定投 ↔ 组合」互斥规则 =====
+    // ===== 组合定投：存储 + 互斥规则 + 期次引擎成员级推进 =====
     // 组合独立存 settings.sipCombos，sipPlans 一字不改；
-    // 组合整套功能（UI / 期次引擎 / sip_plan_id 溯源）不在本次范围，这里只提供落库与冲突查询能力。
+    // 组合成员与独立计划共用补记引擎，差别只在溯源列（trades.sip_plan_id / sip_combo_id）。
 
     /** 保存组合列表（独立 key） */
     async saveSipCombos(list) {
@@ -301,11 +301,34 @@ export const useSettingsStore = defineStore('settings', {
       const plans = this.sipPlans.map((p) => (p.id === planId && (!p.lastRun || date > p.lastRun) ? { ...p, lastRun: date } : p))
       await this.saveSipPlans(plans)
     },
+    /** 补记引擎推进组合成员的 lastRun（成员级，与组合总开关无关） */
+    async markSipMemberRun(comboId, memberId, date) {
+      const combos = this.sipCombos.map((combo) => {
+        if (!combo || combo.id !== comboId || !Array.isArray(combo.members)) return combo
+        const members = combo.members.map((m) =>
+          m && m.id === memberId && (!m.lastRun || date > m.lastRun) ? { ...m, lastRun: date } : m
+        )
+        return { ...combo, members }
+      })
+      await this.saveSipCombos(combos)
+    },
     /** 云端下载回滚本地后调用：清空所有计划的 lastRun，让补记全量重算（以本地查重兜底，不双记） */
     async resetSipRuns() {
+      let changed = false
       if (this.sipPlans.some((p) => p.lastRun)) {
+        changed = true
         await this.saveSipPlans(this.sipPlans.map((p) => ({ ...p, lastRun: '' })))
       }
+      if (this.sipCombos.some((c) => (c.members || []).some((m) => m && m.lastRun))) {
+        changed = true
+        await this.saveSipCombos(
+          this.sipCombos.map((c) => ({
+            ...c,
+            members: (c.members || []).map((m) => (m ? { ...m, lastRun: '' } : m))
+          }))
+        )
+      }
+      return changed
     },
 
     async backupNow(silent = false, force = false) {

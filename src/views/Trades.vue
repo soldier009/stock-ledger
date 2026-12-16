@@ -3,6 +3,7 @@ import { ref, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { usePortfolioStore } from '../stores/portfolio'
+import { useSettingsStore } from '../stores/settings'
 import { fmtNum, fmtShares, typeLabel, marketLabel, pnlClass } from '../utils/format'
 import { rangeBounds, inRange, rangeLabel } from '../utils/dateRange'
 import { matchTrade, matchFlow, normKeyword } from '../utils/search'
@@ -12,6 +13,7 @@ import CashForm from '../components/CashForm.vue'
 const router = useRouter()
 
 const portfolio = usePortfolioStore()
+const settings = useSettingsStore()
 const tradeVisible = ref(false)
 const cashVisible = ref(false)
 const editingCash = ref(null)
@@ -47,15 +49,35 @@ const brokerOptions = computed(() => [
   ...portfolio.brokers.map((b) => ({ label: b, value: b }))
 ])
 
+// ===== 来源筛选：按定投来源过滤自动补记的交易 =====
+// trades.sip_plan_id：独立计划填 plan.id，组合成员填 member.id
+// trades.sip_combo_id：组合成员填 combo.id，独立计划为空
+const sourceFilter = ref('all') // all | plan:<planId> | combo:<comboId>
+const sourceOptions = computed(() => {
+  const list = [{ label: '全部来源', value: 'all' }]
+  for (const p of settings.sipPlans || []) {
+    if (!p || !p.id) continue
+    list.push({ label: `定投：${p.name || p.code || '未命名'}`, value: `plan:${p.id}` })
+  }
+  for (const c of settings.sipCombos || []) {
+    if (!c || !c.id) continue
+    const n = (c.members || []).length
+    list.push({ label: `组合：${c.name || '未命名'}${n ? `（${n} 只）` : ''}`, value: `combo:${c.id}` })
+  }
+  return list
+})
+
 // 底部弹层（el-drawer 自底部滑出），一次只开一个维度
-const sheet = ref(null) // 'type' | 'time' | 'broker'
+const sheet = ref(null) // 'type' | 'time' | 'broker' | 'source'
 const sheetVisible = ref(false)
-const sheetTitle = computed(() => ({ type: '类型', time: '时间范围', broker: '券商' }[sheet.value] || ''))
+const sheetTitle = computed(
+  () => ({ type: '类型', time: '时间范围', broker: '券商', source: '来源' }[sheet.value] || '')
+)
 const sheetOptions = computed(
-  () => ({ type: typeOptions, time: timeOptions, broker: brokerOptions.value }[sheet.value] || [])
+  () => ({ type: typeOptions, time: timeOptions, broker: brokerOptions.value, source: sourceOptions.value }[sheet.value] || [])
 )
 const sheetValue = computed(
-  () => ({ type: filter.value, time: dateRange.value, broker: brokerFilter.value }[sheet.value])
+  () => ({ type: filter.value, time: dateRange.value, broker: brokerFilter.value, source: sourceFilter.value }[sheet.value])
 )
 const drawerSize = computed(() => `${Math.min(480, 96 + sheetOptions.value.length * 50)}px`)
 function openSheet(k) {
@@ -65,15 +87,20 @@ function openSheet(k) {
 function pick(o) {
   if (sheet.value === 'type') filter.value = o.value
   else if (sheet.value === 'time') dateRange.value = o.value
+  else if (sheet.value === 'source') sourceFilter.value = o.value
   else brokerFilter.value = o.value
   sheetVisible.value = false
 }
 function resetSheet() {
-  pick({ value: { type: 'all', time: 'all', broker: '' }[sheet.value] })
+  pick({ value: { type: 'all', time: 'all', broker: '', source: 'all' }[sheet.value] })
 }
 
 const typePillLabel = computed(() => typeOptions.find((o) => o.value === filter.value)?.label)
 const timePillLabel = computed(() => timeOptions.find((o) => o.value === dateRange.value)?.label)
+// 来源被删除后兜底成「全部来源」，避免 pill 与空态文案出现 undefined
+const sourcePillLabel = computed(
+  () => sourceOptions.value.find((o) => o.value === sourceFilter.value)?.label || '全部来源'
+)
 
 const scope = computed(() => rangeBounds(dateRange.value, customStart.value, customEnd.value))
 const hasFilter = computed(
@@ -81,7 +108,8 @@ const hasFilter = computed(
     !!normKeyword(keyword.value) ||
     dateRange.value !== 'all' ||
     filter.value !== 'all' ||
-    !!brokerFilter.value
+    !!brokerFilter.value ||
+    sourceFilter.value !== 'all'
 )
 
 function resetFilter() {
@@ -91,15 +119,27 @@ function resetFilter() {
   customEnd.value = ''
   filter.value = 'all'
   brokerFilter.value = ''
+  sourceFilter.value = 'all'
 }
 
-// 类型 + 券商 + 关键词 + 日期区间，四者是「且」的关系
+// 类型 + 券商 + 来源 + 关键词 + 日期区间，五者是「且」的关系
 function tradeHit(t) {
   if (filter.value === 'bs' && t.type !== 'buy' && t.type !== 'sell') return false
   if (filter.value === 'div' && t.type !== 'div') return false
   if (filter.value === 'gift_rights' && t.type !== 'gift' && t.type !== 'rights') return false
   if (filter.value === 'win' && t.type !== 'win') return false
   if (brokerFilter.value && (t.broker || '') !== brokerFilter.value) return false
+  if (sourceFilter.value !== 'all') {
+    if (sourceFilter.value.startsWith('combo:')) {
+      // 组合来源：该组合下所有成员产生的记录
+      if ((t.sip_combo_id || '') !== sourceFilter.value.slice(6)) return false
+    } else if (sourceFilter.value.startsWith('plan:')) {
+      // 独立计划来源：只认 sip_plan_id 命中且不属于任何组合的记录
+      const pid = sourceFilter.value.slice(5)
+      if ((t.sip_plan_id || '') !== pid) return false
+      if (t.sip_combo_id) return false
+    }
+  }
   if (!matchTrade(keyword.value, t)) return false
   return inRange(t.date, scope.value.start, scope.value.end)
 }
@@ -171,6 +211,7 @@ const emptyText = computed(() => {
   if (normKeyword(keyword.value)) seg.push(`关键词「${keyword.value.trim()}」`)
   if (filter.value !== 'all') seg.push(typePillLabel.value)
   if (brokerFilter.value) seg.push(brokerFilter.value)
+  if (sourceFilter.value !== 'all') seg.push(sourcePillLabel.value)
   if (dateRange.value !== 'all') seg.push(rangeLabel(dateRange.value, customStart.value, customEnd.value))
   return `没有符合 ${seg.join(' · ')} 的记录`
 })
@@ -265,7 +306,7 @@ async function delCash(c) {
       </el-input>
     </div>
 
-    <!-- 筛选 pill：类型 / 时间 / 券商，点击弹底部选项 -->
+    <!-- 筛选 pill：类型 / 时间 / 券商 / 来源，点击弹底部选项 -->
     <div class="filter-bar">
       <span class="pill" :class="{ active: filter !== 'all' }" @click="openSheet('type')">
         {{ typePillLabel }} <el-icon :size="12"><ArrowDown /></el-icon>
@@ -275,6 +316,9 @@ async function delCash(c) {
       </span>
       <span class="pill" :class="{ active: !!brokerFilter }" @click="openSheet('broker')">
         {{ brokerFilter || '全部券商' }} <el-icon :size="12"><ArrowDown /></el-icon>
+      </span>
+      <span class="pill" :class="{ active: sourceFilter !== 'all' }" @click="openSheet('source')">
+        {{ sourcePillLabel }} <el-icon :size="12"><ArrowDown /></el-icon>
       </span>
     </div>
     <div v-if="dateRange === 'custom'" class="custom-range">

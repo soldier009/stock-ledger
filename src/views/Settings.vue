@@ -7,7 +7,12 @@ import { usePortfolioStore } from '../stores/portfolio'
 import { useSettingsStore } from '../stores/settings'
 import { searchFunds, fetchFundInfo } from '../services/fund'
 import { runSipAutoRecord } from '../services/sip'
-import { describeStandaloneConflict } from '../services/sipCombo'
+import {
+  describeStandaloneConflict,
+  describeAddComboConflict,
+  CONFLICT_NONE,
+  CONFLICT_STANDALONE
+} from '../services/sipCombo'
 import { Delete } from '@element-plus/icons-vue'
 import { exportBytes, listLocalSnapshots, getLocalSnapshotBytes, listCloudArchives } from '../db'
 import { exportExcel, exportPdf, buildReportData } from '../services/export'
@@ -486,6 +491,200 @@ async function sipRecalc() {
     '重新核算结果',
     { confirmButtonText: '知道了', customStyle: { maxWidth: '90vw', whiteSpace: 'pre-wrap' } }
   )
+}
+
+// ===== 组合定投（容器 + 成员各自周期金额） =====
+// 组合本身没有周期与金额：它是成员的容器，同时是成员的总开关（enabled=false 时成员全部不参与补记）；
+// 成员另有成员级 enabled，可单独停用某一只。
+const comboOpen = ref('')
+const comboAdding = ref(false)
+const comboForm = reactive(comboEmptyForm())
+
+function comboEmptyForm() {
+  return { code: '', name: '', amount: null, freq: 'monthly', day: 8, weekday: 1, rate: null, noCash: true }
+}
+function resetComboForm() {
+  Object.assign(comboForm, comboEmptyForm())
+}
+function comboMembersOf(c) {
+  return (c && Array.isArray(c.members)) ? c.members : []
+}
+// 参与补记的成员数：组合本身停用时算 0 个
+function comboEnabledCount(c) {
+  if (!c || c.enabled === false) return 0
+  return comboMembersOf(c).filter((m) => m && m.enabled !== false).length
+}
+
+async function comboCreate() {
+  let name = ''
+  try {
+    const r = await ElMessageBox.prompt('给这组定投起个名字，例如「核心+卫星」', '新建组合定投', {
+      confirmButtonText: '创建',
+      cancelButtonText: '取消',
+      inputPattern: /\S+/,
+      inputErrorMessage: '请填写组合名称'
+    })
+    name = String(r.value || '').trim()
+  } catch {
+    return
+  }
+  const c = await settings.createSipCombo(name)
+  comboOpen.value = c.id
+  comboAdding.value = true
+  ElMessage.success('组合已创建，往里加成员吧')
+}
+
+async function comboRename(c) {
+  let name = ''
+  try {
+    const r = await ElMessageBox.prompt('修改组合名称', '组合改名', {
+      confirmButtonText: '保存',
+      cancelButtonText: '取消',
+      inputValue: c.name || '',
+      inputPattern: /\S+/,
+      inputErrorMessage: '请填写组合名称'
+    })
+    name = String(r.value || '').trim()
+  } catch {
+    return
+  }
+  await settings.updateSipCombo(c.id, { name })
+}
+
+async function comboToggle(c) {
+  await settings.updateSipCombo(c.id, { enabled: !c.enabled })
+}
+
+async function comboDel(c) {
+  const n = comboMembersOf(c).length
+  try {
+    await ElMessageBox.confirm(
+      `删除组合「${c.name || ''}」？${n ? `其中的 ${n} 个成员也会一并移除。` : ''}已自动生成的交易记录不受影响。`,
+      '删除组合定投',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  await settings.removeSipCombo(c.id)
+  if (comboOpen.value === c.id) {
+    comboOpen.value = ''
+    comboAdding.value = false
+    resetComboForm()
+  }
+  ElMessage.success('组合已删除')
+}
+
+function comboToggleOpen(c) {
+  comboOpen.value = comboOpen.value === c.id ? '' : c.id
+  comboAdding.value = false
+  resetComboForm()
+}
+
+/** 成员级开关：只改这一个成员的 enabled，组合其他成员不受影响 */
+async function comboMemberToggle(c, m) {
+  const members = comboMembersOf(c).map((x) =>
+    x && x.id === m.id ? { ...x, enabled: !(x.enabled !== false) } : x
+  )
+  await settings.updateSipCombo(c.id, { members })
+}
+
+async function comboMemberRemove(c, m) {
+  try {
+    await ElMessageBox.confirm(
+      `把「${m.name || m.code}」移出组合「${c.name || ''}」？已自动生成的交易记录不受影响。`,
+      '移出组合',
+      { type: 'warning', confirmButtonText: '移出', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  await settings.removeSipComboMember(c.id, m.code)
+  ElMessage.success('已移出组合')
+}
+
+// 成员表单的基金搜索：与独立计划共用搜索源，但取值走 comboForm
+function comboPick(item) {
+  comboForm.code = item.code
+  comboForm.name = item.name
+  if (/C\s*$/.test(String(item.name || '')) && comboForm.rate == null) comboForm.rate = 0
+}
+// 6 位代码直输：识别出代码立即落码
+async function onComboInput(v) {
+  const m = String(v || '').match(/\d{6}/)
+  if (m) {
+    comboForm.code = m[0]
+    if (!comboForm.name) await resolveComboName(m[0])
+  } else if (!v) {
+    comboForm.code = ''
+    comboForm.name = ''
+  }
+}
+// 直输代码时补名称（顺带做 C 类费率识别）
+async function resolveComboName(code) {
+  try {
+    const infos = await fetchFundInfo([code])
+    const info = infos && infos[code]
+    if (info) {
+      comboForm.name = info.name
+      if (/C\s*$/.test(String(info.name || '')) && comboForm.rate == null) comboForm.rate = 0
+    }
+  } catch {
+    /* 名称拿不到不阻塞保存 */
+  }
+}
+
+/**
+ * 给组合加成员。互斥规则（services/sipCombo）：
+ * - 同一组合内重复同一只基金 → 明确拒绝，不给继续的按钮
+ * - 该基金已有独立定投 → 确认后删除独立计划再入组合
+ * - 该基金已在别的组合 → 确认后从原组合移出再入本组合
+ */
+async function comboAddMember(c) {
+  const code = String(comboForm.code || '').trim()
+  if (!/^\d{6}$/.test(code)) return ElMessage.warning('请先选择基金（搜索或直接输入 6 位代码）')
+  if (isInnerFund(code)) return ElMessage.warning(innerFundMsg(code))
+  if (!(Number(comboForm.amount) > 0)) return ElMessage.warning('请填写每期金额')
+
+  let resolve = 'none'
+  const conflict = settings.comboConflictFor(c.id, code)
+  if (conflict && conflict.type !== CONFLICT_NONE) {
+    const d = describeAddComboConflict(conflict, { targetComboName: c.name || '' })
+    if (!d) return ElMessage.warning('该基金无法加入组合')
+    if (!d.needConfirm) {
+      // 同组合重复：只告知，直接拒绝
+      await ElMessageBox.alert(d.message, d.title, {
+        confirmButtonText: d.confirmText || '知道了',
+        customStyle: { whiteSpace: 'pre-wrap' }
+      })
+      return
+    }
+    try {
+      await ElMessageBox.confirm(d.message, d.title, {
+        type: 'warning',
+        confirmButtonText: d.confirmText,
+        cancelButtonText: d.cancelText || '取消',
+        customStyle: { whiteSpace: 'pre-wrap' }
+      })
+    } catch {
+      return
+    }
+    resolve = conflict.type === CONFLICT_STANDALONE ? 'removeStandalone' : 'moveFromOtherCombo'
+  }
+
+  const r = await settings.addSipComboMember(
+    c.id,
+    { ...comboForm, code, name: comboForm.name || '' },
+    resolve
+  )
+  if (!r || !r.ok) {
+    if (r && r.reason === 'duplicate') return ElMessage.warning('该基金已在本组合内，已拒绝重复添加')
+    if (r && r.reason === 'needConfirm') return ElMessage.warning('该基金已有其他定投归属，需确认后才能加入')
+    return ElMessage.warning('加入组合失败')
+  }
+  ElMessage.success('已加入组合')
+  comboAdding.value = false
+  resetComboForm()
 }
 
 // ===== 批量添加：一篮子基金共用周期，每只金额可不同 =====
@@ -1075,6 +1274,98 @@ function commitRenamePurpose(oldTag) {
             </div>
 
             <template v-if="!sipEditing && !sipBatching">
+              <!-- 组合定投：组合是容器 + 总开关，成员各自有周期与金额 -->
+              <div v-if="settings.sipCombos.length" class="combo-block">
+                <div class="combo-block-title">组合定投</div>
+                <div v-for="c in settings.sipCombos" :key="c.id" class="combo-card">
+                  <div class="combo-head">
+                    <div class="flex1" style="min-width: 0">
+                      <div class="tag-name">
+                        {{ c.name || '未命名组合' }}
+                        <span class="muted" style="font-size: 11px">{{ comboMembersOf(c).length }} 个成员</span>
+                        <span v-if="!c.enabled" class="muted" style="font-size: 11px">· 已停用</span>
+                      </div>
+                      <div class="muted" style="font-size: 12px; margin-top: 2px">
+                        创建于 {{ c.created || '—' }}
+                        <span v-if="comboMembersOf(c).length"> · {{ comboEnabledCount(c) }} 只参与补记</span>
+                      </div>
+                    </div>
+                    <el-switch :model-value="c.enabled" @update:model-value="comboToggle(c)" />
+                    <div class="row gap4">
+                      <el-button size="small" text @click="comboToggleOpen(c)">{{ comboOpen === c.id ? '收起' : '管理' }}</el-button>
+                      <el-button size="small" text @click="comboRename(c)">改名</el-button>
+                      <el-button size="small" text type="danger" @click="comboDel(c)">删除</el-button>
+                    </div>
+                  </div>
+
+                  <div v-if="comboOpen === c.id" class="combo-body">
+                    <div v-if="comboMembersOf(c).length" class="combo-members">
+                      <div v-for="m in comboMembersOf(c)" :key="m.id" class="combo-member">
+                        <div class="flex1" style="min-width: 0">
+                          <div class="tag-name" style="font-size: 13px">
+                            {{ m.name || m.code }}
+                            <span class="muted" style="font-size: 11px">{{ m.code }}</span>
+                            <span v-if="m.enabled === false" class="muted" style="font-size: 11px">· 已停用</span>
+                          </div>
+                          <div class="muted" style="font-size: 12px; margin-top: 2px">
+                            {{ sipFreqText(m) }} · ¥{{ m.amount }}{{ m.rate != null ? ` · 费率 ${m.rate}%` : '' }}
+                            <span v-if="m.lastRun"> · 已记至 {{ m.lastRun }}</span>
+                          </div>
+                        </div>
+                        <el-switch :model-value="m.enabled !== false" @update:model-value="comboMemberToggle(c, m)" />
+                        <el-button size="small" text type="danger" @click="comboMemberRemove(c, m)">移出</el-button>
+                      </div>
+                    </div>
+                    <div v-else class="muted" style="font-size: 13px">这个组合还没有成员</div>
+
+                    <template v-if="comboAdding">
+                      <div class="combo-add">
+                        <div class="row gap8" style="margin-bottom: 12px">
+                          <el-autocomplete
+                            v-model="comboForm.name"
+                            :fetch-suggestions="sipSearch"
+                            :trigger-on-focus="false"
+                            :debounce="400"
+                            placeholder="搜基金名/代码，或直接输 6 位代码"
+                            style="flex: 1"
+                            @select="comboPick"
+                            @update:model-value="onComboInput"
+                          />
+                          <el-input-number v-model="comboForm.amount" :min="0" :precision="2" :controls="false" placeholder="每期金额" style="flex: 0.9" />
+                          <el-input-number v-model="comboForm.rate" :min="0" :max="5" :precision="3" :step="0.05" :controls="false" placeholder="费率默认" style="flex: 0.8" />
+                        </div>
+                        <div class="row gap8" style="margin-bottom: 10px">
+                          <el-radio-group v-model="comboForm.freq" size="small">
+                            <el-radio-button value="daily">每天</el-radio-button>
+                            <el-radio-button value="weekly">每周</el-radio-button>
+                            <el-radio-button value="monthly">每月</el-radio-button>
+                          </el-radio-group>
+                          <el-select v-if="comboForm.freq === 'weekly'" v-model="comboForm.weekday" style="width: 110px">
+                            <el-option v-for="w in WEEKDAYS" :key="w.v" :label="w.label" :value="w.v" />
+                          </el-select>
+                          <el-input-number v-if="comboForm.freq === 'monthly'" v-model="comboForm.day" :min="1" :max="31" :controls="false" style="width: 90px" />
+                          <span v-if="comboForm.freq === 'monthly'" class="muted" style="font-size: 12px">日（当月无此日则记在月末）</span>
+                        </div>
+                        <div class="row gap8" style="margin-bottom: 12px">
+                          <span style="font-size: 13px; flex: 1">钱从银行卡 / 理财通出（不动券商现金）</span>
+                          <el-switch v-model="comboForm.noCash" />
+                        </div>
+                        <div class="muted" style="font-size: 12px; margin-bottom: 10px">
+                          费率留空跟随默认 {{ settings.fundFee.buy }}%；C 类基金（名字以 C 结尾）自动填 0。
+                        </div>
+                        <div class="row gap8" style="justify-content: flex-end">
+                          <el-button size="small" @click="comboAdding = false; resetComboForm()">取消</el-button>
+                          <el-button size="small" type="primary" @click="comboAddMember(c)">加入组合</el-button>
+                        </div>
+                      </div>
+                    </template>
+                    <div v-else class="row gap8" style="margin-top: 10px">
+                      <el-button size="small" @click="comboAdding = true; resetComboForm()">加成员</el-button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <div v-if="settings.sipPlans.length" class="sip-list">
                 <div v-for="p in settings.sipPlans" :key="p.id" class="sip-row">
                   <div class="flex1" style="min-width: 0">
@@ -1099,7 +1390,8 @@ function commitRenamePurpose(oldTag) {
               <div class="row gap8" style="margin-top: 12px">
                 <el-button type="primary" @click="sipAdd">添加定投计划</el-button>
                 <el-button @click="sipBatching = true">批量添加</el-button>
-                <el-button v-if="settings.sipPlans.length" text @click="sipRecalc">重新核算</el-button>
+                <el-button @click="comboCreate">新建组合</el-button>
+                <el-button v-if="settings.sipPlans.length || settings.sipCombos.length" text @click="sipRecalc">重新核算</el-button>
               </div>
             </template>
 
@@ -1460,6 +1752,51 @@ function commitRenamePurpose(oldTag) {
 }
 .sip-row:last-child {
   border-bottom: none;
+}
+
+/* 组合定投 */
+.combo-block {
+  margin-top: 8px;
+}
+.combo-block-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2, #666);
+  padding: 8px 2px 2px;
+}
+.combo-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  margin-bottom: 10px;
+  overflow: hidden;
+}
+.combo-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+}
+.combo-body {
+  padding: 0 10px 10px;
+  border-top: 1px dashed var(--border);
+}
+.combo-members {
+  padding-top: 4px;
+}
+.combo-member {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.combo-member:last-child {
+  border-bottom: none;
+}
+.combo-add {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
 }
 
 .tag-name {

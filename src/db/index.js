@@ -57,6 +57,11 @@ CREATE TABLE IF NOT EXISTS trades (
   nav_rate REAL DEFAULT 0,
   -- nav_pending_date：暂记时采用的净值日期。重算时用它定位「申请日及之后」的真实净值
   nav_pending_date TEXT DEFAULT '',
+  -- sip_plan_id：定投溯源。这笔交易由哪个定投计划/组合成员自动记账产生的
+  -- 独立计划填 plan.id；组合成员填 member.id；手动记账为空
+  sip_plan_id TEXT DEFAULT '',
+  -- sip_combo_id：定投组合溯源。属于组合时填组合 id，独立计划为空
+  sip_combo_id TEXT DEFAULT '',
   created_at TEXT DEFAULT (datetime('now','localtime'))
 );
 CREATE TABLE IF NOT EXISTS stocks (
@@ -105,6 +110,10 @@ function migrate() {
   try { run('ALTER TABLE trades ADD COLUMN nav_pending INTEGER DEFAULT 0') } catch {}
   try { run('ALTER TABLE trades ADD COLUMN nav_rate REAL DEFAULT 0') } catch {}
   try { run('ALTER TABLE trades ADD COLUMN nav_pending_date TEXT DEFAULT ""') } catch {}
+  // 定投溯源列：sip_plan_id 指向定投计划或组合成员，sip_combo_id 指向定投组合。
+  // 老数据不回填（历史记录保持无溯源），只有新写入的自动记账记录才带这两个值
+  try { run('ALTER TABLE trades ADD COLUMN sip_plan_id TEXT DEFAULT ""') } catch {}
+  try { run('ALTER TABLE trades ADD COLUMN sip_combo_id TEXT DEFAULT ""') } catch {}
   // ref_id 指向 trades.id：「新建仓」自动生成的入金记录，用这一列精确定位它对应的买入记录，
   // 使两边联动（改金额 / 改日期 / 删除）不再依赖「金额 + 日期」猜测
   try { run('ALTER TABLE cash_flows ADD COLUMN ref_id INTEGER DEFAULT NULL') } catch {}

@@ -1012,8 +1012,8 @@ export const usePortfolioStore = defineStore('portfolio', {
     async addTrade(t) {
       const broker = t.broker || this.defaultBroker
       run(
-        'INSERT INTO trades (date, market, code, name, type, shares, price, fee, tax, amount, pay_amount, note, broker, no_cash, nav_pending, nav_rate, nav_pending_date) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-        [t.date, t.market, t.code, t.name || '', t.type, t.shares || 0, t.price || 0, t.fee || 0, t.tax || 0, t.amount || 0, t.pay_amount || 0, t.note || '', broker, t.no_cash ? 1 : 0, t.nav_pending ? 1 : 0, t.nav_rate || 0, t.nav_pending_date || '']
+        'INSERT INTO trades (date, market, code, name, type, shares, price, fee, tax, amount, pay_amount, note, broker, no_cash, nav_pending, nav_rate, nav_pending_date, sip_plan_id, sip_combo_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        [t.date, t.market, t.code, t.name || '', t.type, t.shares || 0, t.price || 0, t.fee || 0, t.tax || 0, t.amount || 0, t.pay_amount || 0, t.note || '', broker, t.no_cash ? 1 : 0, t.nav_pending ? 1 : 0, t.nav_rate || 0, t.nav_pending_date || '', t.sip_plan_id || '', t.sip_combo_id || '']
       )
       const exist = get('SELECT id FROM stocks WHERE market = ? AND code = ?', [t.market, t.code])
       if (exist) {
@@ -1138,9 +1138,13 @@ export const usePortfolioStore = defineStore('portfolio', {
       // 持仓成本、本金与已实现盈亏的口径会一起错乱
       const keepInitial = !!(oldT && oldT.origin === 'initial')
       const type = keepInitial ? 'buy' : t.type
+      // 定投溯源：编辑表单不涉及溯源，调用方未显式传入时保留原值，避免把自动记账的
+      // 来源标记抹掉（老数据本就没有溯源，原值为空串）
+      const sipPlanId = t.sip_plan_id !== undefined ? (t.sip_plan_id || '') : (oldT && oldT.sip_plan_id) || ''
+      const sipComboId = t.sip_combo_id !== undefined ? (t.sip_combo_id || '') : (oldT && oldT.sip_combo_id) || ''
       run(
-        'UPDATE trades SET date=?, market=?, code=?, name=?, type=?, shares=?, price=?, fee=?, tax=?, amount=?, pay_amount=?, note=?, broker=?, origin=?, no_cash=?, nav_pending=0, nav_rate=0, nav_pending_date=? WHERE id=?',
-        [t.date, t.market, t.code, t.name || '', type, t.shares || 0, t.price || 0, t.fee || 0, t.tax || 0, t.amount || 0, t.pay_amount || 0, t.note || '', broker, keepInitial ? 'initial' : '', t.no_cash ? 1 : 0, t.nav_pending_date || '', id]
+        'UPDATE trades SET date=?, market=?, code=?, name=?, type=?, shares=?, price=?, fee=?, tax=?, amount=?, pay_amount=?, note=?, broker=?, origin=?, no_cash=?, nav_pending=0, nav_rate=0, nav_pending_date=?, sip_plan_id=?, sip_combo_id=? WHERE id=?',
+        [t.date, t.market, t.code, t.name || '', type, t.shares || 0, t.price || 0, t.fee || 0, t.tax || 0, t.amount || 0, t.pay_amount || 0, t.note || '', broker, keepInitial ? 'initial' : '', t.no_cash ? 1 : 0, t.nav_pending_date || '', sipPlanId, sipComboId, id]
       )
       // 手动编辑一笔「确认中」的场外交易 = 用户已自行核对过，视为已确认：
       // 清掉待核对标记，避免自动重算又把这笔已确认的记录按净值改回去
