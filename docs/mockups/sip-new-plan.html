@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>定投计划 · 是否当天生效（界面样图）</title>
+<style>
+  :root {
+    --primary: #0f9d78;
+    --primary-dark: #0b7a5e;
+    --primary-soft: #e8f6f1;
+    --bg: #f5f7fa;
+    --card: #ffffff;
+    --text: #1f2937;
+    --text-2: #6b7280;
+    --text-3: #9ca3af;
+    --up: #e63946;
+    --down: #10b981;
+    --border: #eceff3;
+    --warn: #f59e0b;
+    --warn-soft: #fef6e7;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px 12px 60px;
+    background: #eef1f5;
+    font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', Arial, sans-serif;
+    font-size: 14px; color: var(--text); -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  h1.title { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: var(--text-2); font-size: 13px; margin: 0 0 24px; }
+  .grid { display: flex; flex-wrap: wrap; gap: 22px; align-items: flex-start; }
+  .col { width: 380px; }
+  .col h2 { font-size: 15px; margin: 0 0 6px; display: flex; align-items: center; gap: 8px; }
+  .col h2 .tag {
+    font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 20px;
+    background: var(--primary-soft); color: var(--primary-dark);
+  }
+  .col .note { font-size: 12px; color: var(--text-2); margin: 0 0 10px; line-height: 1.6; }
+  .phone {
+    width: 380px; background: var(--bg); border-radius: 18px; overflow: hidden;
+    border: 1px solid #dfe3e9; box-shadow: 0 8px 24px rgba(15,23,42,.08);
+  }
+  .statusbar {
+    height: 26px; background: #fff; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 16px; font-size: 11px; color: var(--text-2); border-bottom: 1px solid var(--border);
+  }
+  .screen { background: var(--bg); padding-bottom: 10px; }
+  .page-header {
+    background: var(--bg); padding: 14px 16px 6px; display: flex; align-items: center; justify-content: space-between;
+  }
+  .page-title { font-size: 20px; font-weight: 700; }
+  .card {
+    background: var(--card); border-radius: 14px; padding: 14px; margin: 10px 12px;
+    box-shadow: 0 1px 6px rgba(15,23,42,.05);
+  }
+  .row { display: flex; align-items: center; }
+  .between { justify-content: space-between; }
+  .gap8 { gap: 8px; }
+  .muted { color: var(--text-2); }
+  .tiny { font-size: 11px; }
+  .num { font-variant-numeric: tabular-nums; }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    border-radius: 8px; padding: 7px 12px; font-size: 13px; font-weight: 500;
+    background: var(--primary); color: #fff; border: none; white-space: nowrap;
+  }
+  .btn.ghost { background: #fff; color: var(--primary-dark); border: 1px solid var(--primary); }
+  .btn.plain { background: #f3f5f8; color: var(--text-2); }
+  .btn.sm { padding: 5px 10px; font-size: 12px; border-radius: 7px; }
+  .btn.lg { padding: 11px 16px; font-size: 15px; }
+  .link { color: var(--primary); font-size: 13px; cursor: pointer; }
+  .badge {
+    display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 20px;
+    background: var(--warn-soft); color: #b45309; font-weight: 600;
+  }
+  .badge.g { background: var(--primary-soft); color: var(--primary-dark); }
+  .divider { height: 1px; background: var(--border); margin: 10px 0; }
+
+  /* --- 表单控件 --- */
+  .field { margin-bottom: 12px; }
+  .flabel { font-size: 12px; color: var(--text-2); margin-bottom: 5px; }
+  .input {
+    background: #f7f8fa; border: 1px solid var(--border); border-radius: 9px; padding: 9px 11px; font-size: 14px;
+  }
+  .input .val { color: var(--text); }
+  .input .ph { color: var(--text-3); }
+  .quickrow { display: flex; gap: 6px; margin-top: 7px; flex-wrap: wrap; }
+  .seg { display: flex; background: #f3f5f8; border-radius: 9px; padding: 3px; }
+  .seg div { flex: 1; text-align: center; padding: 6px 0; font-size: 13px; color: var(--text-2); border-radius: 7px; }
+  .seg div.on { background: #fff; color: var(--primary-dark); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+  .hint { font-size: 11.5px; color: var(--text-2); margin-top: 6px; line-height: 1.55; }
+  .callout {
+    font-size: 12px; background: var(--warn-soft); color: #92400e; border-radius: 9px; padding: 8px 10px; line-height: 1.55;
+  }
+  .callout.g { background: var(--primary-soft); color: var(--primary-dark); }
+  .stickybar {
+    position: sticky; bottom: 0; background: #fff; border-top: 1px solid var(--border);
+    padding: 10px 12px; display: flex; align-items: center; gap: 10px;
+  }
+
+  /* --- 开关（对齐 Element Plus el-switch 观感） --- */
+  .switch {
+    width: 40px; height: 20px; border-radius: 10px; background: #dcdfe6; position: relative;
+    flex: none; transition: background .2s;
+  }
+  .switch::after {
+    content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
+    border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.18); transition: left .2s;
+  }
+  .switch.on { background: var(--primary); }
+  .switch.on::after { left: 22px; }
+  .swrow {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 10px 0; border-top: 1px dashed var(--border);
+  }
+  .swrow:first-child { border-top: none; }
+  .swrow .sw-t { font-size: 13.5px; font-weight: 600; }
+  .swrow .sw-s { font-size: 11.5px; color: var(--text-2); margin-top: 3px; line-height: 1.5; }
+  .newmark {
+    font-size: 10px; font-weight: 700; color: #fff; background: var(--primary);
+    border-radius: 4px; padding: 1px 5px; margin-left: 6px; vertical-align: 1px;
+  }
+  .result {
+    background: var(--primary-soft); border-radius: 9px; padding: 9px 11px; margin-top: 8px;
+    font-size: 12px; color: var(--primary-dark); line-height: 1.6;
+  }
+  .result .k { color: var(--text-2); }
+  .result b { font-size: 13px; }
+
+  /* --- 批量面板 --- */
+  .brow {
+    display: flex; align-items: center; gap: 8px; background: #fff; border-radius: 10px;
+    padding: 9px 11px; margin-bottom: 8px; box-shadow: 0 1px 4px rgba(15,23,42,.05);
+  }
+  .brow .b1 { flex: 1; font-size: 13.5px; font-weight: 600; }
+  .brow .b2 { font-size: 11px; color: var(--text-2); margin-top: 2px; }
+  .bin {
+    width: 84px; text-align: right; background: #f7f8fa; border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px 9px; font-size: 13px;
+  }
+  .paste {
+    background: #f7f8fa; border: 1px dashed var(--border); border-radius: 9px; padding: 10px 11px;
+    font-size: 12px; color: var(--text-3); line-height: 1.6;
+  }
+  .paste .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11.5px; color: var(--text-2); }
+
+  /* 单屏出图模式：带 #n1~#n3 打开时只显示该屏 */
+  body.only { background: #eef1f5; }
+  body.only .col { display: none; }
+  body.only .title, body.only .sub { display: none; }
+  body.only .wrap { max-width: 420px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1 class="title">定投计划 · 「是否当天生效」开关（界面样图）</h1>
+  <p class="sub">共 3 屏。场景：今天 2026-12-16 已手动买过某只基金，再新建该基金的定投计划，担心自动补记把今天也算成第一期而重复。样式沿用项目真实配色（主色 #0f9d78）。</p>
+
+  <div class="grid">
+
+    <!-- ============ n1. 新建定投表单：开关开启（默认） ============ -->
+    <div class="col" id="n1">
+      <h2><span class="tag">新增 ①</span>新建定投：默认「当天生效」</h2>
+      <p class="note">开关默认<b>开启</b>，与现有行为一致（起算日 = 创建日当天）。今天 12-16 正好是应投日（每月 16 日），开启时今天就记为第 1 期；若今天已手动买过这只基金，引擎会按同基金同应投日查重<b>自动跳过、不重复记账</b>。</p>
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span>●●● ▮</span></div>
+        <div class="screen">
+          <div class="page-header">
+            <span class="muted" style="font-size:14px">✕</span>
+            <div class="page-title" style="font-size:17px">添加定投计划</div>
+            <span style="width:34px"></span>
+          </div>
+
+          <div class="card">
+            <div class="field">
+              <div class="flabel">基金</div>
+              <div class="input"><span class="ph">搜基金名/代码，或直接输 6 位代码</span></div>
+            </div>
+
+            <div class="row gap8" style="margin-bottom:12px">
+              <div class="input" style="flex:1"><span class="ph">每期金额</span></div>
+              <div class="input" style="flex:1"><span class="ph">申购费率（%，留空跟随默认 0.15%）</span></div>
+            </div>
+
+            <div class="field">
+              <div class="flabel">频率</div>
+              <div class="row gap8">
+                <div class="seg" style="flex:1">
+                  <div>每天</div><div class="on">每月</div><div>每周</div>
+                </div>
+                <div class="input num" style="width:64px;text-align:center">16</div>
+                <span class="muted tiny">日（当月无此日则记在月末）</span>
+              </div>
+            </div>
+
+            <!-- 新增：是否当天生效 -->
+            <div class="swrow">
+              <div>
+                <div class="sw-t">是否当天生效<span class="newmark">新增</span></div>
+                <div class="sw-s">开启：今天算第 1 期；关闭：首期从下一个应投日开始</div>
+              </div>
+              <div class="switch on"></div>
+            </div>
+
+            <div class="result">
+              <span class="k">当前口径 ·</span> <b>今天 2026-12-16 记为第 1 期</b><br>
+              <span class="k">下一期</span> 2027-01-16 · <span class="k">已记进度</span> 第 1 期 / 共 1 期
+            </div>
+
+            <div class="swrow" style="margin-top:4px">
+              <div class="sw-s">钱从银行卡 / 理财通出（不动券商现金）</div>
+              <div class="switch on"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="callout g">
+              ⚠ 今天已手动记过「易方达蓝筹精选混合」的买入，若保持开启，本期会被判定为「已记」并跳过 —— <b>不会双记</b>，但会多出一条「本期已记」的提示。
+            </div>
+          </div>
+
+          <div class="stickybar">
+            <span class="btn plain lg" style="flex:1">取消</span>
+            <span class="btn lg" style="flex:1">保存</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ n2. 新建定投表单：开关关闭 ============ -->
+    <div class="col" id="n2">
+      <h2><span class="tag">新增 ②</span>关闭时：首期从下一个应投日开始</h2>
+      <p class="note">关闭后起算日顺延 —— 今天 12-16 这一期<b>不算</b>，首期直接是 2027-01-16。适合「今天已经手动买过、不想被自动补记碰到」的情况，也避免出现「第一期被跳过」的提示噪音。</p>
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span>●●● ▮</span></div>
+        <div class="screen">
+          <div class="page-header">
+            <span class="muted" style="font-size:14px">✕</span>
+            <div class="page-title" style="font-size:17px">添加定投计划</div>
+            <span style="width:34px"></span>
+          </div>
+
+          <div class="card">
+            <div class="field">
+              <div class="flabel">基金</div>
+              <div class="input row between">
+                <span class="val">易方达蓝筹精选混合</span>
+                <span class="muted tiny">005827</span>
+              </div>
+            </div>
+
+            <div class="row gap8" style="margin-bottom:12px">
+              <div class="input row between" style="flex:1">
+                <span class="val num">1,500.00</span><span class="muted tiny">元</span>
+              </div>
+              <div class="input row between" style="flex:1">
+                <span class="val num">0.15</span><span class="muted tiny">%</span>
+              </div>
+            </div>
+
+            <div class="field">
+              <div class="flabel">频率</div>
+              <div class="row gap8">
+                <div class="seg" style="flex:1">
+                  <div>每天</div><div class="on">每月</div><div>每周</div>
+                </div>
+                <div class="input num" style="width:64px;text-align:center">16</div>
+                <span class="muted tiny">日</span>
+              </div>
+            </div>
+
+            <div class="swrow">
+              <div>
+                <div class="sw-t">是否当天生效<span class="newmark">新增</span></div>
+                <div class="sw-s">开启：今天算第 1 期；关闭：首期从下一个应投日开始</div>
+              </div>
+              <div class="switch"></div>
+            </div>
+
+            <div class="result" style="background:#f3f5f8;color:var(--text-2)">
+              <span class="k">当前口径 ·</span> <b style="color:var(--text)">今天不算，首期 2027-01-16</b><br>
+              <span class="k">已记进度</span> 0 期 · <span class="k">今天 12-16 不在补记范围内</span>
+            </div>
+
+            <div class="swrow" style="margin-top:4px">
+              <div class="sw-s">钱从银行卡 / 理财通出（不动券商现金）</div>
+              <div class="switch on"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="callout g">
+              ✓ 今天已手动买过这只基金 —— 关闭后自动补记不会碰到今天，双方互不干扰。
+            </div>
+            <div class="hint" style="margin-top:8px">
+              提示：该开关只影响<b>第一期</b>的起算日，之后每期都按原本的频率与应投日正常推进；计划存下后不能改首期，想改需删掉重建。
+            </div>
+          </div>
+
+          <div class="stickybar">
+            <span class="btn plain lg" style="flex:1">取消</span>
+            <span class="btn lg" style="flex:1">保存</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ n3. 批量新建：同一开关 ============ -->
+    <div class="col" id="n3">
+      <h2><span class="tag">新增 ③</span>批量新建：同一开关，统一生效</h2>
+      <p class="note">批量新建一次创建多个计划，若只给单条表单加开关，批量就没法避开今天 —— 所以批量面板放<b>同一个开关</b>，对本次创建的所有计划统一生效。</p>
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span>●●● ▮</span></div>
+        <div class="screen">
+          <div class="page-header">
+            <span class="muted" style="font-size:14px">✕</span>
+            <div class="page-title" style="font-size:17px">批量添加定投</div>
+            <span style="width:34px"></span>
+          </div>
+
+          <div class="card">
+            <div class="field" style="margin-bottom:10px">
+              <div class="flabel">频率（一篮子共用）</div>
+              <div class="row gap8">
+                <div class="seg" style="flex:1">
+                  <div>每天</div><div class="on">每月</div><div>每周</div>
+                </div>
+                <div class="input num" style="width:64px;text-align:center">16</div>
+                <span class="muted tiny">日</span>
+              </div>
+            </div>
+
+            <div class="swrow">
+              <div>
+                <div class="sw-t">是否当天生效<span class="newmark">新增</span></div>
+                <div class="sw-s">对本次创建的全部计划统一生效</div>
+              </div>
+              <div class="switch"></div>
+            </div>
+
+            <div class="swrow">
+              <div class="sw-s">钱从银行卡 / 理财通出（不动券商现金）</div>
+              <div class="switch on"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="flabel" style="margin-bottom:8px">基金与金额（3 只）</div>
+
+            <div class="brow">
+              <div style="flex:1">
+                <div class="b1">易方达蓝筹精选混合</div>
+                <div class="b2 num">005827</div>
+              </div>
+              <div class="bin num">1,500</div>
+            </div>
+
+            <div class="brow">
+              <div style="flex:1">
+                <div class="b1">华夏纳斯达克100</div>
+                <div class="b2 num">270042</div>
+              </div>
+              <div class="bin num">1,000</div>
+            </div>
+
+            <div class="brow">
+              <div style="flex:1">
+                <div class="b1">广发中证全指医药</div>
+                <div class="b2 num">001938</div>
+              </div>
+              <div class="bin num">1,500</div>
+            </div>
+
+            <div class="paste">
+              粘贴代码批量识别，每行一只：<code class="mono">005827 1500</code>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="callout g">
+              ✓ 本次 3 个计划的<b>首期都是 2027-01-16</b>，今天 12-16 不补记。
+            </div>
+            <div class="hint" style="margin-top:8px">
+              口径说明：开关默认<b>开启</b>（与现有行为一致）；关闭后仅把<b>第一期</b>顺延到下一个应投日，后续期次不受影响。已有老计划没有这个字段，按原逻辑执行，不受影响。
+            </div>
+          </div>
+
+          <div class="stickybar">
+            <span class="tiny muted" style="flex:1">共 3 只 · 每期 ¥4,000</span>
+            <span class="btn lg">保存 3 只</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+</body>
+<script>
+  (function () {
+    var h = location.hash.replace('#', '');
+    if (!h) return;
+    var el = document.getElementById(h);
+    if (!el) return;
+    document.body.classList.add('only');
+    el.style.display = 'block';
+    document.title = '样图 ' + h;
+  })();
+</script>
+</html>

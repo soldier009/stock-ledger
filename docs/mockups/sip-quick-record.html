@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>定投快速记录 · 界面样图</title>
+<style>
+  :root {
+    --primary: #0f9d78;
+    --primary-dark: #0b7a5e;
+    --primary-soft: #e8f6f1;
+    --bg: #f5f7fa;
+    --card: #ffffff;
+    --text: #1f2937;
+    --text-2: #6b7280;
+    --text-3: #9ca3af;
+    --up: #e63946;
+    --down: #10b981;
+    --border: #eceff3;
+    --warn: #f59e0b;
+    --warn-soft: #fef6e7;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px 12px 60px;
+    background: #eef1f5;
+    font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', Arial, sans-serif;
+    font-size: 14px; color: var(--text); -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  h1.title { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: var(--text-2); font-size: 13px; margin: 0 0 24px; }
+  .grid { display: flex; flex-wrap: wrap; gap: 22px; align-items: flex-start; }
+  .col { width: 380px; }
+  .col h2 { font-size: 15px; margin: 0 0 6px; display: flex; align-items: center; gap: 8px; }
+  .col h2 .tag {
+    font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 20px;
+    background: var(--primary-soft); color: var(--primary-dark);
+  }
+  .col .note { font-size: 12px; color: var(--text-2); margin: 0 0 10px; line-height: 1.6; }
+  .phone {
+    width: 380px; background: var(--bg); border-radius: 18px; overflow: hidden;
+    border: 1px solid #dfe3e9; box-shadow: 0 8px 24px rgba(15,23,42,.08);
+  }
+  .statusbar {
+    height: 26px; background: #fff; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 16px; font-size: 11px; color: var(--text-2); border-bottom: 1px solid var(--border);
+  }
+  .screen { background: var(--bg); padding-bottom: 10px; }
+  .page-header {
+    background: var(--bg); padding: 14px 16px 6px; display: flex; align-items: center; justify-content: space-between;
+  }
+  .page-title { font-size: 20px; font-weight: 700; }
+  .card {
+    background: var(--card); border-radius: 14px; padding: 14px; margin: 10px 12px;
+    box-shadow: 0 1px 6px rgba(15,23,42,.05);
+  }
+  .row { display: flex; align-items: center; }
+  .between { justify-content: space-between; }
+  .gap8 { gap: 8px; }
+  .muted { color: var(--text-2); }
+  .tiny { font-size: 11px; }
+  .num { font-variant-numeric: tabular-nums; }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    border-radius: 8px; padding: 7px 12px; font-size: 13px; font-weight: 500;
+    background: var(--primary); color: #fff; border: none; white-space: nowrap;
+  }
+  .btn.ghost { background: #fff; color: var(--primary-dark); border: 1px solid var(--primary); }
+  .btn.plain { background: #f3f5f8; color: var(--text-2); }
+  .btn.sm { padding: 5px 10px; font-size: 12px; border-radius: 7px; }
+  .btn.lg { padding: 11px 16px; font-size: 15px; }
+  .link { color: var(--primary); font-size: 13px; cursor: pointer; }
+  .badge {
+    display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 20px;
+    background: var(--warn-soft); color: #b45309; font-weight: 600;
+  }
+  .badge.g { background: var(--primary-soft); color: var(--primary-dark); }
+  .divider { height: 1px; background: var(--border); margin: 10px 0; }
+
+  /* --- 1. 总览横幅 --- */
+  .banner { border-left: 3px solid var(--warn); }
+  .banner .ttl { font-size: 13px; font-weight: 600; margin-bottom: 6px; display: flex; justify-content: space-between; }
+  .todo-item {
+    display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px dashed var(--border);
+  }
+  .todo-item:first-of-type { border-top: none; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--warn); flex: none; }
+  .dot.g { background: var(--down); }
+
+  /* --- 2. 计划列表 --- */
+  .plan {
+    background: #fff; border-radius: 14px; padding: 12px 14px; margin: 10px 12px;
+    box-shadow: 0 1px 6px rgba(15,23,42,.05);
+  }
+  .plan .name { font-size: 15px; font-weight: 600; }
+  .plan .code { font-size: 12px; color: var(--text-2); }
+  .chip {
+    display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--text-2);
+    background: #f3f5f8; border-radius: 6px; padding: 3px 7px;
+  }
+
+  /* --- 3. 待办清单 --- */
+  .task {
+    background: #fff; border-radius: 12px; padding: 11px 12px; margin: 8px 12px;
+    box-shadow: 0 1px 6px rgba(15,23,42,.05); display: flex; align-items: center; gap: 10px;
+  }
+  .check {
+    width: 20px; height: 20px; border-radius: 6px; border: 1.5px solid #cbd5e1; flex: none;
+  }
+  .check.on { background: var(--primary); border-color: var(--primary); color: #fff; font-size: 12px; line-height: 17px; text-align: center; }
+  .task .t1 { font-size: 13.5px; font-weight: 600; }
+  .task .t2 { font-size: 11.5px; color: var(--text-2); margin-top: 2px; }
+  .stickybar {
+    position: sticky; bottom: 0; background: #fff; border-top: 1px solid var(--border);
+    padding: 10px 12px; display: flex; align-items: center; gap: 10px;
+  }
+
+  /* --- 4. 交易记录 --- */
+  .filters { display: flex; gap: 6px; padding: 4px 12px 8px; flex-wrap: wrap; }
+  .fchip {
+    font-size: 12px; padding: 5px 11px; border-radius: 20px; background: #fff; color: var(--text-2);
+    border: 1px solid var(--border);
+  }
+  .fchip.on { background: var(--primary); color: #fff; border-color: var(--primary); }
+  .group-hd {
+    display: flex; align-items: center; gap: 6px; padding: 12px 16px 2px; font-size: 12px; color: var(--text-2);
+  }
+  .trade {
+    background: #fff; border-radius: 12px; padding: 11px 14px; margin: 8px 12px;
+    box-shadow: 0 1px 6px rgba(15,23,42,.05);
+  }
+  .trade .nm { font-size: 14px; font-weight: 600; }
+  .trade .meta { font-size: 11.5px; color: var(--text-2); margin-top: 3px; }
+  .plan-tag {
+    font-size: 10.5px; color: var(--primary-dark); background: var(--primary-soft);
+    border-radius: 5px; padding: 2px 6px; margin-left: 6px; font-weight: 600;
+  }
+  .amt { text-align: right; }
+  .amt .a1 { font-size: 15px; font-weight: 700; }
+  .amt .a2 { font-size: 11px; color: var(--text-2); margin-top: 2px; }
+
+  /* --- 5. 快捷录入表单 --- */
+  .field { margin-bottom: 12px; }
+  .flabel { font-size: 12px; color: var(--text-2); margin-bottom: 5px; }
+  .input {
+    background: #f7f8fa; border: 1px solid var(--border); border-radius: 9px; padding: 9px 11px; font-size: 14px;
+  }
+  .input .val { color: var(--text); }
+  .input .ph { color: var(--text-3); }
+  .quickrow { display: flex; gap: 6px; margin-top: 7px; flex-wrap: wrap; }
+  .seg { display: flex; background: #f3f5f8; border-radius: 9px; padding: 3px; }
+  .seg div { flex: 1; text-align: center; padding: 6px 0; font-size: 13px; color: var(--text-2); border-radius: 7px; }
+  .seg div.on { background: #fff; color: var(--primary-dark); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+  .hint { font-size: 11.5px; color: var(--text-2); margin-top: 6px; line-height: 1.55; }
+  .callout {
+    font-size: 12px; background: var(--warn-soft); color: #92400e; border-radius: 9px; padding: 8px 10px; line-height: 1.55;
+  }
+  .callout.g { background: var(--primary-soft); color: var(--primary-dark); }
+  .tabbar {
+    display: flex; background: rgba(255,255,255,.96); border-top: 1px solid var(--border); padding: 8px 0 10px;
+  }
+  /* 单屏出图模式：带 #s1~#s5 打开时只显示该屏 */
+  body.only { background: #eef1f5; }
+  body.only .col { display: none; }
+  body.only .title, body.only .sub { display: none; }
+  body.only .wrap { max-width: 420px; }
+  .tab { flex: 1; text-align: center; font-size: 11px; color: var(--text-2); }
+  .tab.on { color: var(--primary); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1 class="title">场外基金定投 · 快速记录（界面样图）</h1>
+  <p class="sub">共 5 屏。左侧为现有界面对照，右侧为方案新增 / 改动界面。样式沿用项目真实配色（主色 #0f9d78）。</p>
+
+  <div class="grid">
+
+    <!-- ============ 1. 总览横幅：现状 vs 改动 ============ -->
+    <div class="col" id="s1">
+      <h2><span class="tag">改动 ①</span>总览页顶部：把"卡住"显示出来</h2>
+      <p class="note">现状只说"已自动记录 N 期"，看不到哪一期因为净值没公布而挂起 —— 这是最容易漏记的地方。「记本期」＝手动补记这一期（一次 1 只）；打开 App 仍会自动补记，同一只基金同一应投日只会记一次。</p>
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span>●●● ▮</span></div>
+        <div class="screen">
+          <div class="page-header"><div class="page-title">总览</div></div>
+
+          <!-- 现状 -->
+          <div style="font-size:11px;color:var(--text-3);padding:6px 16px 0">▼ 现状</div>
+          <div class="card" style="border-left:3px solid var(--primary)">
+            <div class="row between">
+              <span style="font-size:13px">已自动记录 3 期定投（¥4,500）</span>
+              <span class="link">查看</span>
+            </div>
+          </div>
+
+          <div style="font-size:11px;color:var(--text-3);padding:10px 16px 0">▼ 改动后：待办 + 挂起都摊开</div>
+          <div class="card banner">
+            <div class="ttl">
+              <span>定投待办 · 2 项待处理</span>
+              <span class="link" style="font-weight:400">全部</span>
+            </div>
+            <div class="todo-item">
+              <span class="dot"></span>
+              <div style="flex:1">
+                <div style="font-size:13px;font-weight:600">易方达蓝筹精选混合 <span class="muted tiny">005827</span></div>
+                <div class="tiny muted">第 12 期 · 11-15 应投 · 净值未公布，预计明日可记</div>
+              </div>
+              <span class="btn sm ghost">记本期</span>
+            </div>
+            <div class="todo-item">
+              <span class="dot"></span>
+              <div style="flex:1">
+                <div style="font-size:13px;font-weight:600">华夏纳斯达克100 <span class="muted tiny">040046</span></div>
+                <div class="tiny muted">第 8 期 · 11-15 应投 · 今日补记（按净值确认）</div>
+              </div>
+              <span class="btn sm ghost">记本期</span>
+            </div>
+            <div class="divider"></div>
+            <div class="row between">
+              <span class="tiny muted">已自动记录 3 期（¥4,500）</span>
+              <span class="link tiny">查看明细</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="row between" style="margin-bottom:8px">
+              <span class="section-title" style="font-size:14px;font-weight:600">净资产</span>
+              <span class="btn sm">＋ 新增资产</span>
+            </div>
+            <div class="row between" style="align-items:flex-end">
+              <span class="num" style="font-size:26px;font-weight:700">¥ 128,430.55</span>
+              <span class="num down tiny">今日 -¥ 1,204.30</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ 2. 计划列表 ============ -->
+    <div class="col" id="s2">
+      <h2><span class="tag">改动 ②</span>定投计划列表：每条计划带「记本期」</h2>
+      <p class="note">不用再进设置页找代码、再绕到详情页下单。金额、频率、扣不扣现金都直接标出来。每条计划的「记本期」＝手动补记这一期（一次 1 只）；打开 App 仍会自动补记，同一只基金同一应投日只会记一次。</p>
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span>●●● ▮</span></div>
+        <div class="screen">
+          <div class="page-header">
+            <div class="page-title">定投计划</div>
+            <span class="link">＋ 新增</span>
+          </div>
+
+          <div class="plan">
+            <div class="row between">
+              <div>
+                <div class="name">易方达蓝筹精选混合</div>
+                <div class="code">005827 · 混合型</div>
+              </div>
+              <span class="btn sm">记本期</span>
+            </div>
+            <div class="divider"></div>
+            <div class="row between">
+              <div class="row gap8">
+                <span class="chip">每月 15 日</span>
+                <span class="chip">¥1,500 / 期</span>
+              </div>
+              <span class="badge">待记 1 期</span>
+            </div>
+            <div class="row gap8" style="margin-top:8px">
+              <span class="chip">费率 0.15%</span>
+              <span class="chip">不动券商现金</span>
+            </div>
+          </div>
+
+          <div class="plan">
+            <div class="row between">
+              <div>
+                <div class="name">华夏纳斯达克100</div>
+                <div class="code">040046 · QDII</div>
+              </div>
+              <span class="btn sm ghost">记本期</span>
+            </div>
+            <div class="divider"></div>
+            <div class="row between">
+              <div class="row gap8">
+                <span class="chip">每月 15 日</span>
+                <span class="chip">¥1,000 / 期</span>
+              </div>
+              <span class="badge g">已同步</span>
+            </div>
+            <div class="row gap8" style="margin-top:8px">
+              <span class="chip">费率 0%</span>
+              <span class="chip">不动券商现金</span>
+            </div>
+          </div>
+
+          <div class="plan">
+            <div class="row between">
+              <div>
+                <div class="name">易方达中证海外互联ETF联接</div>
+                <div class="code">161128 · 指数型</div>
+              </div>
+              <span class="btn sm ghost">记本期</span>
+            </div>
+            <div class="divider"></div>
+            <div class="row between">
+              <div class="row gap8">
+                <span class="chip">每周 一</span>
+                <span class="chip">¥500 / 期</span>
+              </div>
+              <span class="badge g">已同步</span>
+            </div>
+          </div>
+
+          <div class="card" style="background:var(--primary-soft);box-shadow:none">
+            <div class="row between">
+              <div style="font-size:12.5px;color:var(--primary-dark);line-height:1.6">
+                3 个计划 · 每月合计 ¥3,000<br/>
+                <span style="opacity:.8">已记 11 期 · 待记 1 期</span>
+              </div>
+              <span class="btn sm">批量确认</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ 3. 待办清单 ============ -->
+    <div class="col" id="s3">
+      <h2><span class="tag">改动 ③</span>「待办清单」批量确认（提速核心）</h2>
+      <p class="note">把"每月记 N 笔"变成"每月确认 N 条"。勾选后一次性落库，不用反复填表。</p>
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span>●●● ▮</span></div>
+        <div class="screen">
+          <div class="page-header">
+            <span class="muted" style="font-size:14px">‹</span>
+            <div class="page-title" style="font-size:17px">定投待办</div>
+            <span class="link tiny">全部计划</span>
+          </div>
+
+          <div style="padding:0 16px 4px;font-size:12px;color:var(--text-2)">
+            共 2 期待处理 · 合计 ¥2,500
+          </div>
+
+          <div class="task">
+            <div class="check on">✓</div>
+            <div style="flex:1">
+              <div class="t1">易方达蓝筹精选混合</div>
+              <div class="t2">第 12 期 · 11-15 · ¥1,500 · 净值待确认</div>
+            </div>
+            <span class="badge">待确认</span>
+          </div>
+
+          <div class="task">
+            <div class="check on">✓</div>
+            <div style="flex:1">
+              <div class="t1">华夏纳斯达克100</div>
+              <div class="t2">第 8 期 · 11-15 · ¥1,000 · 净值待确认</div>
+            </div>
+            <span class="badge">待确认</span>
+          </div>
+
+          <div class="card" style="margin-top:12px">
+            <div style="font-size:13px;font-weight:600;margin-bottom:8px">口径预览</div>
+            <div class="row between tiny" style="padding:3px 0"><span class="muted">申购方式</span><span>按金额</span></div>
+            <div class="row between tiny" style="padding:3px 0"><span class="muted">费率</span><span>跟随各计划设置</span></div>
+            <div class="row between tiny" style="padding:3px 0"><span class="muted">现金</span><span>不动券商现金</span></div>
+            <div class="row between tiny" style="padding:3px 0"><span class="muted">份额确认</span><span>按 T+2 确认净值折算</span></div>
+            <div class="hint" style="margin-top:8px">
+              落库时会记录实付金额，详情页可原样回填；份额按确认净值折算后截断 2 位。
+            </div>
+          </div>
+
+          <div class="stickybar">
+            <span class="tiny muted" style="flex:1">已选 2 期 · ¥2,500</span>
+            <span class="btn plain sm">全不选</span>
+            <span class="btn lg">确认并记录</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ 4. 交易记录按计划筛选 ============ -->
+    <div class="col" id="s4">
+      <h2><span class="tag">改动 ④</span>交易记录：按"计划"筛选与成组</h2>
+      <p class="note">每笔定投都带上"哪只计划、第几期"，核对时一眼看出漏没漏。（需新增 sip_plan_id 列）</p>
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span>●●● ▮</span></div>
+        <div class="screen">
+          <div class="page-header">
+            <div class="page-title">交易记录</div>
+            <span class="link tiny">＋ 记一笔</span>
+          </div>
+
+          <div class="filters">
+            <span class="fchip on">全部</span>
+            <span class="fchip">定投</span>
+            <span class="fchip">买入</span>
+            <span class="fchip">卖出</span>
+            <span class="fchip">分红</span>
+          </div>
+          <div class="filters" style="padding-top:0">
+            <span class="fchip">按计划筛选 ▾</span>
+            <span class="fchip">2026-11 ▾</span>
+          </div>
+
+          <div class="group-hd">
+            <span class="badge g">易方达蓝筹精选混合</span>
+            <span>共 3 期 · ¥4,500</span>
+          </div>
+
+          <div class="trade">
+            <div class="row between">
+              <div>
+                <div class="nm">易方达蓝筹精选混合<span class="plan-tag">第 12 期</span></div>
+                <div class="meta">11-15 · 申购 · 净值 1.8423 · 份额 811.29</div>
+              </div>
+              <div class="amt">
+                <div class="a1 num">¥1,500.00</div>
+                <div class="a2 num">实付 ¥1,500 · 费 ¥2.25</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="trade">
+            <div class="row between">
+              <div>
+                <div class="nm">易方达蓝筹精选混合<span class="plan-tag">第 11 期</span></div>
+                <div class="meta">10-15 · 申购 · 净值 1.7905 · 份额 833.83</div>
+              </div>
+              <div class="amt">
+                <div class="a1 num">¥1,500.00</div>
+                <div class="a2 num">实付 ¥1,500 · 费 ¥2.25</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="group-hd">
+            <span class="badge g">华夏纳斯达克100</span>
+            <span>共 2 期 · ¥2,000</span>
+          </div>
+
+          <div class="trade">
+            <div class="row between">
+              <div>
+                <div class="nm">华夏纳斯达克100<span class="plan-tag">第 8 期</span></div>
+                <div class="meta">11-15 · 申购 · 净值 3.4120 · 份额 292.50</div>
+              </div>
+              <div class="amt">
+                <div class="a1 num">¥1,000.00</div>
+                <div class="a2 num">实付 ¥1,000 · 费 ¥0</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="tabbar">
+            <div class="tab">总览</div>
+            <div class="tab">持仓</div>
+            <div class="tab on">交易</div>
+            <div class="tab">我的</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ 5. 快捷录入表单 ============ -->
+    <div class="col" id="s5">
+      <h2><span class="tag">改动 ⑤</span>「记本期」直达表单（预填好，只改要改的）</h2>
+      <p class="note">从计划点"记本期"直接落到这张表，代码/金额/费率/日期/现金口径全部带出，改个日期就能存。若该期已记过，保存时提示已存在、不重复落库。</p>
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span>●●● ▮</span></div>
+        <div class="screen">
+          <div class="page-header">
+            <span class="muted" style="font-size:14px">✕</span>
+            <div class="page-title" style="font-size:17px">记定投</div>
+            <span class="link tiny">存为模板</span>
+          </div>
+
+          <div class="card">
+            <div class="field">
+              <div class="flabel">基金</div>
+              <div class="input row between">
+                <span class="val">易方达蓝筹精选混合</span>
+                <span class="muted tiny">005827</span>
+              </div>
+              <div class="hint">来自定投计划「易方达蓝筹精选混合」，已锁定代码</div>
+            </div>
+
+            <div class="field">
+              <div class="flabel">申购金额（元）</div>
+              <div class="input"><span class="val num" style="font-size:17px;font-weight:600">1,500.00</span></div>
+              <div class="quickrow">
+                <span class="chip">1,000</span><span class="chip">1,500</span>
+                <span class="chip">2,000</span><span class="chip">3,000</span>
+              </div>
+            </div>
+
+            <div class="field">
+              <div class="flabel">申购类型</div>
+              <div class="seg">
+                <div class="on">申购（买）</div>
+                <div>赎回（卖）</div>
+              </div>
+            </div>
+
+            <div class="field">
+              <div class="flabel">费率（%）</div>
+              <div class="input"><span class="val num">0.15</span></div>
+              <div class="hint">跟随定投计划设置，本次不改动全局默认费率</div>
+            </div>
+
+            <div class="field">
+              <div class="flabel">日期</div>
+              <div class="input row between">
+                <span class="val num">2026-11-15</span>
+                <span class="muted tiny">周三</span>
+              </div>
+              <div class="hint">同一只基金 + 同一应投日已记过时会提示已存在，不重复落库</div>
+            </div>
+
+            <div class="field" style="margin-bottom:0">
+              <div class="flabel">现金处理</div>
+              <div class="seg">
+                <div class="on">不动现金</div>
+                <div>扣券商现金</div>
+              </div>
+              <div class="hint">与定投计划一致：仅在券商扣款时选「扣券商现金」</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="callout">
+              ⚠ 11-15 的确认净值尚未公布，本次将按 <b>暂估净值</b> 记账并标记「待核对」。
+              净值公布后在交易记录里一键改份额即可。
+            </div>
+            <div class="callout g" style="margin-top:8px;display:none"></div>
+            <div class="hint" style="margin-top:8px">
+              口径差异：<b>手动「记本期」</b>在净值未公布时按暂估记账并标「待核对」；<b>自动补记</b>不暂估，等净值公布后按真实净值记。
+            </div>
+          </div>
+
+          <div class="stickybar">
+            <span class="tiny muted" style="flex:1">预计份额 ≈ 811.29</span>
+            <span class="btn lg">保存</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+</body>
+<script>
+  (function () {
+    var h = location.hash.replace('#', '');
+    if (!h) return;
+    var el = document.getElementById(h);
+    if (!el) return;
+    document.body.classList.add('only');
+    el.style.display = 'block';
+    document.title = '样图 ' + h;
+  })();
+</script>
+</html>
