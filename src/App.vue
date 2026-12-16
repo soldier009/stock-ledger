@@ -7,6 +7,7 @@ import { usePortfolioStore } from './stores/portfolio'
 import { useSettingsStore } from './stores/settings'
 import { debounce } from './utils/debounce'
 import { runSipAutoRecord } from './services/sip'
+import { reconcilePendingNavs } from './services/navReconcile'
 import { APP_VERSION } from 'virtual:build-info'
 
 const route = useRoute()
@@ -68,18 +69,23 @@ async function autoSync() {
     await settings.resetSipRuns()
     // 云端可能带来了新的定投计划/更旧的 lastRun，下载后重跑补记（内部有查重，幂等）
     runSipAutoRecord().catch(() => {})
+    // 云端账本里可能带了别的设备写的「确认中」场外交易，下载后一并核对
+    reconcilePendingNavs().catch(() => {})
   }
 }
 
 function onFocus() {
   portfolio.refreshQuotes(true)
   autoSync()
+  // 回到前台：净值可能已在前一晚公布，趁这次机会把「确认中」的场外交易核对掉
+  reconcilePendingNavs().catch(() => {})
 }
 
 function onVisibility() {
   if (document.visibilityState === 'visible') {
     portfolio.refreshQuotes(true)
     autoSync()
+    reconcilePendingNavs().catch(() => {})
   }
 }
 
@@ -95,6 +101,8 @@ onMounted(async () => {
   await portfolio.init()
   // 定投自动补记：打开 app 时把到期未记的期次记上（内部查重幂等，失败静默下次重试）
   runSipAutoRecord().catch(() => {})
+  // 场外「确认中」交易核对：净值公布后按确认净值重算份额与费用（失败静默下次重试）
+  reconcilePendingNavs().catch(() => {})
   startQuoteTimer()
   autoSync()
   backupTimer = setInterval(() => {

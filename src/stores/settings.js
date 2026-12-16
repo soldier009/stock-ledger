@@ -16,6 +16,17 @@ import {
 } from '../db'
 import { uploadBackup, downloadBackup, parseRepo } from '../services/github'
 import { DEFAULT_PURPOSES } from '../constants'
+import {
+  CONFLICT_DUPLICATE,
+  createCombo,
+  normalizeMember,
+  detectAddComboConflict,
+  findComboWithMember,
+  removeFundFromCombos,
+  removeMemberFromCombo,
+  addMemberToCombo,
+  removePlanById
+} from '../services/sipCombo'
 
 /** 生成文件名的日期串：20260908-103000 */
 function fmtStamp(ts) {
@@ -51,6 +62,9 @@ export const useSettingsStore = defineStore('settings', {
     // 定投计划：{ id, code, name, amount, freq: 'monthly'|'weekly', day, weekday, rate, noCash, enabled, lastRun }
     // lastRun = 最后一个已生成记账的应投日（YYYY-MM-DD），补记引擎据此计算到期未记的期次
     sipPlans: [],
+    // 组合定投：[{ id, name, enabled, lastRun, created, members: [{ id, code, name, amount, freq, day, weekday, rate, noCash, enabled, lastRun }] }]
+    // 与 sipPlans 互斥：同一只基金要么单独定投、要么在某个组合里，不能两者兼有
+    sipCombos: [],
     // 上次批量申购的组合：[{ code, name, amount, rate }]，打开批量申购页签时预填
     lastFundBatch: [],
     // 定投自动补记结果提示：{ ts, items: [{ date, code, name, amount }] }，总览顶部展示
@@ -87,6 +101,7 @@ export const useSettingsStore = defineStore('settings', {
       const stampTaxRate = getSetting('stampTaxRate')
       const fundFee = getSetting('fundFee')
       const sipPlans = getSetting('sipPlans')
+      const sipCombos = getSetting('sipCombos')
       const lastFundBatch = getSetting('lastFundBatch')
       const sipNotice = getSetting('sipNotice')
       const refreshMinutes = getSetting('refreshMinutes')
@@ -101,6 +116,7 @@ export const useSettingsStore = defineStore('settings', {
       if (stampTaxRate != null) this.stampTaxRate = stampTaxRate
       if (fundFee) this.fundFee = { ...this.fundFee, ...fundFee }
       if (Array.isArray(sipPlans)) this.sipPlans = sipPlans
+      if (Array.isArray(sipCombos)) this.sipCombos = sipCombos
       if (Array.isArray(lastFundBatch)) this.lastFundBatch = lastFundBatch
       if (sipNotice && typeof sipNotice === 'object') this.sipNotice = sipNotice
       if (refreshMinutes != null) this.refreshMinutes = refreshMinutes
@@ -168,6 +184,101 @@ export const useSettingsStore = defineStore('settings', {
       setSetting('sipPlans', this.sipPlans)
       markDirty()
       await persist()
+    },
+
+    // ===== 组合定投：存储骨架 + 「单基金定投 ↔ 组合」互斥规则 =====
+    // 组合独立存 settings.sipCombos，sipPlans 一字不改；
+    // 组合整套功能（UI / 期次引擎 / sip_plan_id 溯源）不在本次范围，这里只提供落库与冲突查询能力。
+
+    /** 保存组合列表（独立 key） */
+    async saveSipCombos(list) {
+      this.sipCombos = Array.isArray(list) ? [...list] : []
+      setSetting('sipCombos', this.sipCombos)
+      markDirty()
+      await persist()
+    },
+
+    /** 新建组合（成员可选） */
+    async createSipCombo(name, members = []) {
+      const combo = createCombo(name, members)
+      await this.saveSipCombos([...this.sipCombos, combo])
+      return combo
+    },
+
+    /** 修改组合属性（名称 / 启用状态等） */
+    async updateSipCombo(comboId, patch = {}) {
+      const combos = this.sipCombos.map((c) => (c && c.id === comboId ? { ...c, ...patch } : c))
+      await this.saveSipCombos(combos)
+    },
+
+    /** 删除组合（组合里的成员随之消失；已生成的交易记录不受影响） */
+    async removeSipCombo(comboId) {
+      await this.saveSipCombos(this.sipCombos.filter((c) => c && c.id !== comboId))
+    },
+
+    /**
+     * 冲突查询：把 code 加入 comboId 会撞上什么。
+     * 优先级：同组合重复 > 其他组合 > 独立定投。纯查询，不改数据。
+     */
+    comboConflictFor(comboId, code) {
+      return detectAddComboConflict({
+        plans: this.sipPlans,
+        combos: this.sipCombos,
+        code,
+        targetComboId: comboId || ''
+      })
+    },
+
+    /** 冲突查询：新建独立定投时，该基金是否已经在某个组合里 */
+    standaloneConflictFor(code) {
+      return findComboWithMember(this.sipCombos, code)
+    },
+
+    /** 从所有组合里移出某只基金（用于「改为单独定投」） */
+    async removeFundFromAllCombos(code) {
+      const combos = removeFundFromCombos(this.sipCombos, code)
+      await this.saveSipCombos(combos)
+    },
+
+    /**
+     * 给组合加成员。互斥规则：
+     * - 同组合重复 → 直接拒绝（不提示、不静默替换）
+     * - 该基金已有独立定投 → 需调用方先向用户确认，再传 resolve='removeStandalone'
+     * - 该基金在别的组合 → 需调用方先向用户确认，再传 resolve='moveFromOtherCombo'
+     * 返回 { ok, reason, conflict }，reason: 'invalid' | 'duplicate' | 'needConfirm' | 'conflict'
+     */
+    async addSipComboMember(comboId, member, resolve = 'none') {
+      const m = normalizeMember(member)
+      if (!m) return { ok: false, reason: 'invalid' }
+      const conflict = this.comboConflictFor(comboId, m.code)
+      if (conflict.type === CONFLICT_DUPLICATE) return { ok: false, reason: 'duplicate', conflict }
+      if (conflict.type === CONFLICT_STANDALONE && resolve !== 'removeStandalone') {
+        return { ok: false, reason: 'needConfirm', conflict }
+      }
+      if (conflict.type === CONFLICT_OTHER_COMBO && resolve !== 'moveFromOtherCombo') {
+        return { ok: false, reason: 'needConfirm', conflict }
+      }
+      let combos = this.sipCombos
+      let removedPlan = null
+      let movedFrom = null
+      if (conflict.type === CONFLICT_STANDALONE) {
+        // 解除独立定投归属：删除该计划（已生成的交易记录不受影响）
+        removedPlan = conflict.plan
+        await this.saveSipPlans(removePlanById(this.sipPlans, conflict.plan.id))
+      } else if (conflict.type === CONFLICT_OTHER_COMBO) {
+        // 解除其他组合归属：先从所有组合移出，再加入目标组合
+        movedFrom = conflict.combo
+        combos = removeFundFromCombos(combos, m.code)
+      }
+      combos = addMemberToCombo(combos, comboId, m)
+      await this.saveSipCombos(combos)
+      return { ok: true, removedPlan, movedFrom }
+    },
+
+    /** 组合内移除某只基金 */
+    async removeSipComboMember(comboId, code) {
+      const combos = removeMemberFromCombo(this.sipCombos, comboId, code)
+      await this.saveSipCombos(combos)
     },
     async saveLastFundBatch(rows) {
       // 只存有效行（有代码有金额），防止把空行存进去

@@ -192,6 +192,11 @@ async function submit() {
         pay_amount: Math.round((Number(p.row.amount) || 0) * 100) / 100,
         no_cash: form.chargeCash ? 0 : 1,
         note: p.pending ? `申购确认中：暂按 ${p.navDate} 净值 ${p.nav} 估算，请确认后核对份额` : '',
+        // 净值未公布：标记待核对，等净值公布后由 reconcilePendingNavs 按确认净值重算份额与费用
+        nav_pending: p.pending ? 1 : 0,
+        // 费率快照（写入当时的申购费率），避免日后改费率把历史记录改写
+        nav_rate: p.pending ? Number(p.row.rate ?? form.feeRate) || 0 : 0,
+        nav_pending_date: p.pending ? form.date : '',
         tag: [],
         purpose: form.purpose || '',
         broker: form.broker || portfolio.defaultBroker || DEFAULT_BROKER

@@ -7,6 +7,7 @@ import { usePortfolioStore } from '../stores/portfolio'
 import { useSettingsStore } from '../stores/settings'
 import { searchFunds, fetchFundInfo } from '../services/fund'
 import { runSipAutoRecord } from '../services/sip'
+import { describeStandaloneConflict } from '../services/sipCombo'
 import { Delete } from '@element-plus/icons-vue'
 import { exportBytes, listLocalSnapshots, getLocalSnapshotBytes, listCloudArchives } from '../db'
 import { exportExcel, exportPdf, buildReportData } from '../services/export'
@@ -368,10 +369,55 @@ function isInnerFund(code) {
 function innerFundMsg(code) {
   return `${code} 是场内基金（ETF/LOF），场内买入按市价即时成交，不适用场外定投自动补记。请在交易里手动记买入；若你定投的是它的场外联接基金，请改用联接基金的 6 位代码`
 }
+
+/**
+ * 互斥规则（场景 c）：新建独立定投时，同一只基金不能既在组合里、又单独定投。
+ * 命中时提示用户，确认后把它移出组合再单独定投；取消则中止保存。
+ * 返回 true 表示可以继续保存。
+ */
+async function resolveComboConflictForStandalone(codes) {
+  const hits = []
+  for (const code of codes) {
+    const hit = settings.standaloneConflictFor(code)
+    if (hit) hits.push(hit)
+  }
+  if (!hits.length) return true
+  if (hits.length === 1) {
+    const d = describeStandaloneConflict(hits[0])
+    try {
+      await ElMessageBox.confirm(d.message, d.title, {
+        type: 'warning',
+        confirmButtonText: d.confirmText,
+        cancelButtonText: d.cancelText
+      })
+    } catch {
+      return false
+    }
+    await settings.removeFundFromAllCombos(hits[0].member.code)
+    return true
+  }
+  const names = hits.map((h) => `「${h.member?.name || h.member?.code}」`).join('、')
+  const comboNames = [...new Set(hits.map((h) => h.combo?.name || ''))].filter(Boolean).join('、')
+  try {
+    await ElMessageBox.confirm(
+      `${names} 已经在组合「${comboNames}」里。同一只基金不能既在组合里、又单独定投。\n\n` +
+        '确认后会把它从组合里移出，改为单独定投。组合里其他成员不受影响。',
+      '该基金在组合里',
+      { type: 'warning', confirmButtonText: '移出组合并单独定投', cancelButtonText: '取消' }
+    )
+  } catch {
+    return false
+  }
+  for (const h of hits) await settings.removeFundFromAllCombos(h.member.code)
+  return true
+}
+
 async function sipSave() {
   if (!/^\d{6}$/.test(sipForm.code)) return ElMessage.warning('请先选择基金（搜索或直接输入 6 位代码）')
   if (isInnerFund(sipForm.code)) return ElMessage.warning(innerFundMsg(sipForm.code))
   if (!(Number(sipForm.amount) > 0)) return ElMessage.warning('请填写每期金额')
+  // 互斥：该基金若已在某个组合里，确认后才允许单独定投
+  if (!(await resolveComboConflictForStandalone([sipForm.code]))) return
   const list = [...settings.sipPlans]
   if (sipForm.id) {
     const i = list.findIndex((p) => p.id === sipForm.id)
@@ -520,6 +566,8 @@ async function saveSipBatch() {
   if (inner) return ElMessage.warning(innerFundMsg(inner.code))
   const valid = batchRows.value.filter((r) => /^\d{6}$/.test(r.code) && Number(r.amount) > 0)
   if (!valid.length) return ElMessage.warning('请至少填一行「基金 + 金额」')
+  // 互斥：批量里若有基金已在组合中，确认后才允许批量建独立定投
+  if (!(await resolveComboConflictForStandalone(valid.map((r) => r.code)))) return
   const created = dayjs().format('YYYY-MM-DD')
   const list = [...settings.sipPlans]
   for (const r of valid) {

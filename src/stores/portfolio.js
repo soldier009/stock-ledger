@@ -1012,8 +1012,8 @@ export const usePortfolioStore = defineStore('portfolio', {
     async addTrade(t) {
       const broker = t.broker || this.defaultBroker
       run(
-        'INSERT INTO trades (date, market, code, name, type, shares, price, fee, tax, amount, pay_amount, note, broker, no_cash) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-        [t.date, t.market, t.code, t.name || '', t.type, t.shares || 0, t.price || 0, t.fee || 0, t.tax || 0, t.amount || 0, t.pay_amount || 0, t.note || '', broker, t.no_cash ? 1 : 0]
+        'INSERT INTO trades (date, market, code, name, type, shares, price, fee, tax, amount, pay_amount, note, broker, no_cash, nav_pending, nav_rate, nav_pending_date) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        [t.date, t.market, t.code, t.name || '', t.type, t.shares || 0, t.price || 0, t.fee || 0, t.tax || 0, t.amount || 0, t.pay_amount || 0, t.note || '', broker, t.no_cash ? 1 : 0, t.nav_pending ? 1 : 0, t.nav_rate || 0, t.nav_pending_date || '']
       )
       const exist = get('SELECT id FROM stocks WHERE market = ? AND code = ?', [t.market, t.code])
       if (exist) {
@@ -1139,9 +1139,11 @@ export const usePortfolioStore = defineStore('portfolio', {
       const keepInitial = !!(oldT && oldT.origin === 'initial')
       const type = keepInitial ? 'buy' : t.type
       run(
-        'UPDATE trades SET date=?, market=?, code=?, name=?, type=?, shares=?, price=?, fee=?, tax=?, amount=?, pay_amount=?, note=?, broker=?, origin=?, no_cash=? WHERE id=?',
-        [t.date, t.market, t.code, t.name || '', type, t.shares || 0, t.price || 0, t.fee || 0, t.tax || 0, t.amount || 0, t.pay_amount || 0, t.note || '', broker, keepInitial ? 'initial' : '', t.no_cash ? 1 : 0, id]
+        'UPDATE trades SET date=?, market=?, code=?, name=?, type=?, shares=?, price=?, fee=?, tax=?, amount=?, pay_amount=?, note=?, broker=?, origin=?, no_cash=?, nav_pending=0, nav_rate=0, nav_pending_date=? WHERE id=?',
+        [t.date, t.market, t.code, t.name || '', type, t.shares || 0, t.price || 0, t.fee || 0, t.tax || 0, t.amount || 0, t.pay_amount || 0, t.note || '', broker, keepInitial ? 'initial' : '', t.no_cash ? 1 : 0, t.nav_pending_date || '', id]
       )
+      // 手动编辑一笔「确认中」的场外交易 = 用户已自行核对过，视为已确认：
+      // 清掉待核对标记，避免自动重算又把这笔已确认的记录按净值改回去
       // 初始建仓对应的自动入金：与买入记录成对联动——
       // 日期 / 券商 / 金额 / 备注（含股票名称）全部跟随，避免“买入某日、入金另一日”或
       // “交易金额改了、入金还是老金额”导致的本金虚增错位

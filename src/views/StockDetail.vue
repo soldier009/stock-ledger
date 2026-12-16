@@ -365,6 +365,14 @@ async function submitQuick() {
       note:
         (isFund.value && fundNav.pending ? '确认中：暂按 ' + fundNav.navDate + ' 净值估算，请确认后核对份额' : '') +
         (quick.note.trim() ? (isFund.value && fundNav.pending ? '；' : '') + quick.note.trim() : ''),
+      // 场外净值未公布：标记待核对，等净值公布后由 reconcilePendingNavs 按确认净值重算份额与费用
+      nav_pending: isFund.value && fundNav.pending ? 1 : 0,
+      // 费率快照：申购取申购费率、赎回取赎回费率，避免日后改费率把历史记录改写
+      nav_rate:
+        isFund.value && fundNav.pending
+          ? Number(quick.type === 'buy' ? fundBuyRate.value : fundSellRate.value) || 0
+          : 0,
+      nav_pending_date: isFund.value && fundNav.pending ? quick.date : '',
       tag: [...tags.value],
       purpose: stock.value?.purpose || '',
       broker: quick.broker || broker.value
