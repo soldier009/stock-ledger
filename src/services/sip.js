@@ -73,7 +73,7 @@ export function collectSipSources(settings, options = {}) {
         sourceId: member.id,
         comboId: combo.id,
         comboName: combo.name || '',
-        // 成员自身没有 created，用组合创建日作为起算基准
+        // 成员有自己的加入日 created（首期起算基准）；老成员没有该字段时回落组合创建日
         created: member.created || combo.created || '',
         lastRun: member.lastRun || ''
       })

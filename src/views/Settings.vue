@@ -568,7 +568,8 @@ const comboBatchRows = ref([])
 let comboBatchKey = 0
 
 function comboEmptyForm() {
-  return { code: '', name: '', amount: null, freq: 'monthly', day: 8, weekday: 1, rate: null, noCash: true }
+  // startFromToday：加入当天是否算第 1 期（true＝当天生效；false＝首期顺延到下一个应投日）
+  return { code: '', name: '', amount: null, freq: 'monthly', day: 8, weekday: 1, rate: null, noCash: true, startFromToday: true }
 }
 function resetComboForm() {
   Object.assign(comboForm, comboEmptyForm())
@@ -1811,6 +1812,19 @@ function commitRenamePurpose(oldTag) {
                           </el-select>
                           <el-input-number v-if="comboForm.freq === 'monthly'" v-model="comboForm.day" :min="1" :max="31" :controls="false" style="width: 90px" />
                           <span v-if="comboForm.freq === 'monthly'" class="muted" style="font-size: 12px">日（当月无此日则记在月末）</span>
+                        </div>
+                        <!-- 「当天生效」开关：决定该成员首期起算日（加入当天算不算第 1 期） -->
+                        <div class="row between" style="margin-bottom: 12px; align-items: flex-start">
+                          <div class="flex1">
+                            <div style="font-size: 13px">是否当天生效</div>
+                            <div class="muted" style="font-size: 12px; margin-top: 2px">
+                              开启：加入当天算第 1 期；关闭：首期从下一个应投日开始
+                            </div>
+                            <div v-if="comboBatchRows.length" class="muted" style="font-size: 12px; margin-top: 2px">
+                              对本次加入的全部成员统一生效
+                            </div>
+                          </div>
+                          <el-switch v-model="comboForm.startFromToday" style="margin-top: 2px" />
                         </div>
                         <div class="row gap8" style="margin-bottom: 12px">
                           <span style="font-size: 13px; flex: 1">钱从银行卡 / 理财通出（不动券商现金）</span>

@@ -36,7 +36,13 @@ export function newMemberId() {
   return 'cmb_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
 }
 
-/** 组合成员字段归一化：{ id, code, name, amount, freq, day, weekday, rate, noCash, enabled, lastRun } */
+/**
+ * 组合成员字段归一化：
+ * { id, code, name, amount, freq, day, weekday, rate, noCash, enabled, lastRun, startFromToday, created }
+ *
+ * startFromToday：加入当天是否算第 1 期（默认 true＝当天生效；false＝首期顺延到加入日之后的第一个应投日）
+ * created：成员加入日，作为首期起算基准（缺省取今天）
+ */
 export function normalizeMember(m) {
   if (!m || !/^\d{6}$/.test(String(m.code || ''))) return null
   return {
@@ -50,7 +56,9 @@ export function normalizeMember(m) {
     rate: m.rate == null || m.rate === '' ? null : Number(m.rate),
     noCash: m.noCash === false ? false : true,
     enabled: m.enabled === false ? false : true,
-    lastRun: m.lastRun || ''
+    lastRun: m.lastRun || '',
+    startFromToday: m.startFromToday === false ? false : true,
+    created: m.created || todayStr()
   }
 }
 
