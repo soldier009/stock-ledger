@@ -11,7 +11,9 @@ import {
   describeStandaloneConflict,
   describeAddComboConflict,
   CONFLICT_NONE,
-  CONFLICT_STANDALONE
+  CONFLICT_STANDALONE,
+  CONFLICT_OTHER_COMBO,
+  CONFLICT_DUPLICATE
 } from '../services/sipCombo'
 import { Delete } from '@element-plus/icons-vue'
 import { exportBytes, listLocalSnapshots, getLocalSnapshotBytes, listCloudArchives } from '../db'
@@ -559,12 +561,18 @@ function onSipSaved() {
 const comboOpen = ref('')
 const comboAdding = ref(false)
 const comboForm = reactive(comboEmptyForm())
+// 从「已有场外基金」选择：弹层状态 + 批量回填行
+const comboPickerOpen = ref(false)
+const comboPickerSel = ref([])
+const comboBatchRows = ref([])
+let comboBatchKey = 0
 
 function comboEmptyForm() {
   return { code: '', name: '', amount: null, freq: 'monthly', day: 8, weekday: 1, rate: null, noCash: true }
 }
 function resetComboForm() {
   Object.assign(comboForm, comboEmptyForm())
+  comboBatchRows.value = []
 }
 function comboMembersOf(c) {
   return (c && Array.isArray(c.members)) ? c.members : []
@@ -745,6 +753,373 @@ async function comboAddMember(c) {
   ElMessage.success('已加入组合')
   comboAdding.value = false
   resetComboForm()
+}
+
+// ===== 从「已有场外基金」选择 → 加成员 =====
+// 候选集三组并集，按 ① 持有中 → ② 已清仓 → ③ 定投中 的优先级去重标注（先到先得，不覆盖分组）。
+// 场外唯一可靠标记是 market === 'O'；assetType === 'fund' 不可用（人工标注，缺失时为空）。
+const COMBO_GROUP_HOLD = 'hold'
+const COMBO_GROUP_CLOSED = 'closed'
+const COMBO_GROUP_SIP = 'sip'
+
+function isFundCode(code) {
+  return /^\d{6}$/.test(String(code || '').trim())
+}
+function isOtcFund(item) {
+  return !!(item && item.market === 'O')
+}
+
+// 已解析的名称缓存（外部接口补名后缓存在这里）
+const comboPickerNames = ref({})
+
+// 候选集：code → { code, name, group }
+const comboFundCandidates = computed(() => {
+  const map = new Map()
+  const put = (code, name, group) => {
+    const c = String(code || '').trim()
+    if (!isFundCode(c)) return
+    const exist = map.get(c)
+    if (exist) {
+      // 已在更高优先级的组里：不改分组，只补名字
+      if (!exist.name && name) exist.name = name
+      return
+    }
+    map.set(c, { code: c, name: name || '', group })
+  }
+  // ① 持有中
+  for (const p of portfolio.positions || []) {
+    if (!isOtcFund(p)) continue
+    put(p.code, p.name, COMBO_GROUP_HOLD)
+  }
+  // ② 已清仓（stocks + trades 去重；已在①里的不会落到这里）
+  const closed = new Map()
+  for (const s of portfolio.stocks || []) {
+    if (!isOtcFund(s)) continue
+    if (!closed.has(s.code)) closed.set(s.code, s.name || '')
+  }
+  for (const t of portfolio.trades || []) {
+    if (!isOtcFund(t)) continue
+    if (!closed.has(t.code)) closed.set(t.code, t.name || '')
+  }
+  for (const [code, name] of closed) put(code, name, COMBO_GROUP_CLOSED)
+  // ③ 定投中（独立计划 + 组合成员）
+  for (const p of settings.sipPlans || []) put(p.code, p.name, COMBO_GROUP_SIP)
+  for (const c of settings.sipCombos || []) {
+    for (const m of comboMembersOf(c)) put(m.code, m.name, COMBO_GROUP_SIP)
+  }
+  return map
+})
+
+// 预填来源：code → { hasPlan, planAmount, planRate, buyAmount, buyRate }
+const comboFundPrefill = computed(() => {
+  const map = new Map()
+  const get = (code) => {
+    const c = String(code || '').trim()
+    if (!map.has(c)) {
+      map.set(c, { hasPlan: false, planAmount: null, planRate: null, buyAmount: null, buyRate: null })
+    }
+    return map.get(c)
+  }
+  // 已有定投 / 组合成员：金额与费率优先沿用
+  const takePlan = (p) => {
+    if (!p || !isFundCode(p.code)) return
+    const e = get(p.code)
+    if (e.hasPlan) return
+    e.hasPlan = true
+    e.planAmount = Number(p.amount) > 0 ? Number(p.amount) : null
+    e.planRate = p.rate == null || p.rate === '' ? null : Number(p.rate)
+  }
+  for (const p of settings.sipPlans || []) takePlan(p)
+  for (const c of settings.sipCombos || []) {
+    for (const m of comboMembersOf(c)) takePlan(m)
+  }
+  // 最近一笔场外买入：date 倒序，同日按 id 倒序
+  const buys = new Map()
+  for (const t of portfolio.trades || []) {
+    if (!isOtcFund(t) || t.type !== 'buy') continue
+    const c = String(t.code || '').trim()
+    if (!isFundCode(c)) continue
+    const old = buys.get(c)
+    if (!old) {
+      buys.set(c, t)
+      continue
+    }
+    const d = String(t.date || '').localeCompare(String(old.date || ''))
+    if (d > 0 || (d === 0 && Number(t.id || 0) > Number(old.id || 0))) buys.set(c, t)
+  }
+  for (const [code, t] of buys) {
+    const e = get(code)
+    const pay = Number(t.pay_amount)
+    const amt = Number(t.amount)
+    e.buyAmount = pay > 0 ? pay : (amt > 0 ? amt : null)
+    // nav_rate 语义在「下单时费率快照」与「暂记净值」之间不一致：
+    // 排除 nav_pending=1（那不是费率），并只接受合理区间内的值
+    if (!t.nav_pending) {
+      const v = Number(t.nav_rate)
+      if (v > 0 && v <= 5) e.buyRate = v
+    }
+  }
+  return map
+})
+
+// 名称：外部补名优先，其次候选集里的名字
+function comboFundNameOf(code) {
+  const c = String(code || '').trim()
+  const extra = comboPickerNames.value[c]
+  if (extra) return extra
+  const cand = comboFundCandidates.value.get(c)
+  return (cand && cand.name) || ''
+}
+
+// 预填值：已有定投/成员的 amount+rate 优先；否则最近买入的 amount+rate；再否则 C 类 0；再否则留空跟随默认
+function comboFundPrefillOf(code, name) {
+  const e = comboFundPrefill.value.get(String(code || '').trim()) || {}
+  const amount = e.planAmount != null ? e.planAmount : (e.buyAmount != null ? e.buyAmount : null)
+  let rate = null
+  if (e.hasPlan) rate = e.planRate == null ? null : Number(e.planRate)
+  else if (e.buyRate != null) rate = Number(e.buyRate)
+  else if (/C\s*$/.test(String(name || ''))) rate = 0
+  return { amount, rate }
+}
+
+// 三个分组（供 el-option-group 使用）
+const comboFundGroups = computed(() => {
+  const groups = [
+    { key: COMBO_GROUP_HOLD, label: '持有中', items: [] },
+    { key: COMBO_GROUP_CLOSED, label: '已清仓', items: [] },
+    { key: COMBO_GROUP_SIP, label: '定投中', items: [] }
+  ]
+  const byKey = {}
+  for (const g of groups) byKey[g.key] = g
+  for (const [code, cand] of comboFundCandidates.value) {
+    const name = comboFundNameOf(code)
+    const pf = comboFundPrefillOf(code, name)
+    const g = byKey[cand.group]
+    if (!g) continue
+    g.items.push({
+      code,
+      name: name || code,
+      amount: pf.amount,
+      rate: pf.rate,
+      group: cand.group,
+      disabled: isInnerFund(code)
+    })
+  }
+  return groups
+})
+
+async function openComboPicker() {
+  comboPickerSel.value = []
+  comboPickerOpen.value = true
+  // 补名：候选集里没有名字的去外部接口兜底（拿不到也不阻塞）
+  const missing = []
+  for (const [code, cand] of comboFundCandidates.value) {
+    if (!cand.name) missing.push(code)
+  }
+  if (!missing.length) return
+  try {
+    const infos = await fetchFundInfo(missing)
+    const next = { ...comboPickerNames.value }
+    for (const code of missing) {
+      const info = infos && infos[code]
+      if (info && info.name) next[code] = info.name
+    }
+    comboPickerNames.value = next
+  } catch {
+    /* 名称拿不到不阻塞使用 */
+  }
+}
+
+function closeComboPicker() {
+  comboPickerOpen.value = false
+  comboPickerSel.value = []
+}
+
+/**
+ * 把选中的基金回填到「加成员」表单：
+ * - 选中 1 只 → 填单只表单（代码/名称/金额/费率）
+ * - 选中多只 → 进批量模式，每只一行独立金额与费率
+ * 已在批量模式时 → 追加到现有行
+ */
+async function applyComboPicker() {
+  const codes = Array.isArray(comboPickerSel.value) ? comboPickerSel.value.slice() : []
+  if (!codes.length) return ElMessage.warning('请先选择基金')
+  // 兜底补名
+  const missing = codes.filter((code) => !comboFundNameOf(code))
+  if (missing.length) {
+    try {
+      const infos = await fetchFundInfo(missing)
+      const next = { ...comboPickerNames.value }
+      for (const code of missing) {
+        const info = infos && infos[code]
+        if (info && info.name) next[code] = info.name
+      }
+      comboPickerNames.value = next
+    } catch {
+      /* 名称拿不到不阻塞使用 */
+    }
+  }
+  const rows = codes.map((code) => {
+    const name = comboFundNameOf(code)
+    const pf = comboFundPrefillOf(code, name)
+    return { key: ++comboBatchKey, code, name, amount: pf.amount, rate: pf.rate }
+  })
+  if (rows.length === 1 && !comboBatchRows.value.length) {
+    const r = rows[0]
+    comboForm.code = r.code
+    comboForm.name = r.name
+    comboForm.amount = r.amount
+    comboForm.rate = r.rate
+    ElMessage.success(`已填入「${r.name}」，确认金额后点「加入组合」`)
+  } else {
+    const exist = new Set(comboBatchRows.value.map((x) => x.code))
+    const added = rows.filter((r) => !exist.has(r.code))
+    if (!added.length) {
+      ElMessage.warning('选中的基金已经在列表里了')
+    } else {
+      comboBatchRows.value = [...comboBatchRows.value, ...added]
+      ElMessage.success(`已选 ${added.length} 只基金，确认各自金额后点「批量加入组合」`)
+    }
+  }
+  closeComboPicker()
+}
+
+function removeComboBatchRow(r) {
+  comboBatchRows.value = comboBatchRows.value.filter((x) => x.key !== r.key)
+}
+
+function cancelComboAdding() {
+  comboAdding.value = false
+  resetComboForm()
+}
+
+/**
+ * 批量加入组合：共用一套周期与扣款方式，每只基金独立金额与费率。
+ * 冲突处理与单只添加一致（同组合重复=明确拒绝、独立定投/其他组合=先汇总一次确认再逐只落库），
+ * 但整批只确认一次；部分失败不回滚已成功的成员。
+ */
+async function comboAddMembersBatch(c) {
+  const rows = (comboBatchRows.value || []).filter((r) => r && isFundCode(r.code))
+  if (!rows.length) return ElMessage.warning('请先从「已有基金」选择要加入的基金')
+  const dups = []
+  const standalones = []
+  const others = []
+  const normals = []
+  const invalid = []
+  for (const r of rows) {
+    if (isInnerFund(r.code)) {
+      invalid.push({ r, reason: innerFundMsg(r.code) })
+      continue
+    }
+    if (!(Number(r.amount) > 0)) {
+      invalid.push({ r, reason: '每期金额必须大于 0' })
+      continue
+    }
+    const conflict = settings.comboConflictFor(c.id, r.code)
+    if (conflict && conflict.type === CONFLICT_DUPLICATE) {
+      dups.push({ r, conflict })
+    } else if (conflict && conflict.type === CONFLICT_STANDALONE) {
+      standalones.push({ r, conflict })
+    } else if (conflict && conflict.type === CONFLICT_OTHER_COMBO) {
+      others.push({ r, conflict })
+    } else {
+      normals.push({ r })
+    }
+  }
+  // 同组合重复：明确拒绝（只告知，不给继续按钮），本次直接剔除
+  if (dups.length) {
+    const list = dups.map((x) => `· ${x.r.name || x.r.code}（${x.r.code}）`).join('\n')
+    try {
+      await ElMessageBox.alert(
+        `以下基金已经在组合「${c.name || ''}」里了，同一个组合不能重复添加：\n${list}\n\n本次不会加入它们。`,
+        '组合内已有该基金',
+        { confirmButtonText: '知道了', customStyle: { whiteSpace: 'pre-wrap' } }
+      )
+    } catch {
+      /* 关掉弹窗也算已知悉，继续处理其余基金 */
+    }
+  }
+  if (invalid.length) {
+    const list = invalid.map((x) => `· ${x.r.name || x.r.code}（${x.r.code}）：${x.reason}`).join('\n')
+    try {
+      await ElMessageBox.alert(`以下基金无法加入组合：\n${list}`, '有基金不满足条件', {
+        confirmButtonText: '知道了',
+        customStyle: { whiteSpace: 'pre-wrap' }
+      })
+    } catch {
+      /* 关掉弹窗也算已知悉，继续处理其余基金 */
+    }
+  }
+  const pending = [...normals, ...standalones, ...others]
+  if (!pending.length) return
+  // 需要用户确认的变更汇总成一次确认
+  const lines = []
+  if (standalones.length) {
+    lines.push(
+      '将删除以下独立定投计划：\n' +
+        standalones.map((x) => `· ${x.r.name || x.r.code}（${x.r.code}）`).join('\n')
+    )
+  }
+  if (others.length) {
+    lines.push(
+      '将从以下组合移出：\n' +
+        others
+          .map((x) => `· ${x.r.name || x.r.code}（${x.r.code}）← 组合「${(x.conflict.combo || {}).name || ''}」`)
+          .join('\n')
+    )
+  }
+  if (lines.length) {
+    lines.push(`以上处理完成后，这 ${pending.length} 只基金会加入组合「${c.name || ''}」。已生成的交易记录不受影响。`)
+    try {
+      await ElMessageBox.confirm(lines.join('\n\n'), '确认批量加入组合', {
+        type: 'warning',
+        confirmButtonText: '确认加入',
+        cancelButtonText: '取消',
+        customStyle: { whiteSpace: 'pre-wrap' }
+      })
+    } catch {
+      return
+    }
+  }
+  // 逐只落库
+  let ok = 0
+  const failed = []
+  const okCodes = []
+  for (const item of pending) {
+    const resolve =
+      !item.conflict || item.conflict.type === CONFLICT_NONE
+        ? 'none'
+        : item.conflict.type === CONFLICT_STANDALONE
+          ? 'removeStandalone'
+          : 'moveFromOtherCombo'
+    const res = await settings.addSipComboMember(
+      c.id,
+      {
+        ...comboForm,
+        code: item.r.code,
+        name: item.r.name,
+        amount: Number(item.r.amount),
+        rate: item.r.rate == null || item.r.rate === '' ? null : Number(item.r.rate)
+      },
+      resolve
+    )
+    if (res && res.ok) {
+      ok += 1
+      okCodes.push(item.r.code)
+    } else {
+      failed.push(item)
+    }
+  }
+  if (!failed.length) {
+    comboAdding.value = false
+    resetComboForm()
+    ElMessage.success(`已加入 ${ok} 只基金到组合「${c.name || ''}」`)
+    return
+  }
+  // 部分失败：保留已成功的成员，失败项留在表单里可重试
+  const failedCodes = new Set(failed.map((x) => x.r.code))
+  comboBatchRows.value = comboBatchRows.value.filter((r) => failedCodes.has(r.code))
+  ElMessage.warning(`已加入 ${ok} 只，${failed.length} 只未成功（仍留在表单里，可改好后重试）`)
 }
 
 // ===== 批量添加：一篮子基金共用周期，每只金额可不同 =====
@@ -1391,7 +1766,27 @@ function commitRenamePurpose(oldTag) {
 
                     <template v-if="comboAdding">
                       <div class="combo-add">
-                        <div class="row gap8" style="margin-bottom: 12px">
+                        <!-- 批量模式：每只基金独立金额与费率，共用下方周期与扣款方式 -->
+                        <div v-if="comboBatchRows.length" class="combo-batch">
+                          <div class="combo-batch-tip">
+                            共 {{ comboBatchRows.length }} 只基金，共用下面的周期与扣款方式，每只金额可不同。
+                          </div>
+                          <div v-for="r in comboBatchRows" :key="r.key" class="combo-batch-row">
+                            <div class="flex1" style="min-width: 0">
+                              <div class="tag-name" style="font-size: 13px">
+                                {{ r.name || r.code }}
+                                <span class="muted" style="font-size: 11px">{{ r.code }}</span>
+                              </div>
+                              <div class="row gap8" style="margin-top: 6px">
+                                <el-input-number v-model="r.amount" :min="0" :precision="2" :controls="false" placeholder="每期金额" style="flex: 1" />
+                                <el-input-number v-model="r.rate" :min="0" :max="5" :precision="3" :step="0.05" :controls="false" placeholder="费率默认" style="flex: 1" />
+                              </div>
+                            </div>
+                            <el-button size="small" text type="danger" @click="removeComboBatchRow(r)">移除</el-button>
+                          </div>
+                        </div>
+                        <!-- 单只模式：搜索 + 金额 + 费率 -->
+                        <div v-else class="row gap8" style="margin-bottom: 12px">
                           <el-autocomplete
                             v-model="comboForm.name"
                             :fetch-suggestions="sipSearch"
@@ -1425,8 +1820,15 @@ function commitRenamePurpose(oldTag) {
                           费率留空跟随默认 {{ settings.fundFee.buy }}%；C 类基金（名字以 C 结尾）自动填 0。
                         </div>
                         <div class="row gap8" style="justify-content: flex-end">
-                          <el-button size="small" @click="comboAdding = false; resetComboForm()">取消</el-button>
-                          <el-button size="small" type="primary" @click="comboAddMember(c)">加入组合</el-button>
+                          <el-button size="small" @click="cancelComboAdding">取消</el-button>
+                          <el-button size="small" @click="openComboPicker()">从已有基金选择</el-button>
+                          <el-button
+                            size="small"
+                            type="primary"
+                            @click="comboBatchRows.length ? comboAddMembersBatch(c) : comboAddMember(c)"
+                          >
+                            {{ comboBatchRows.length ? '批量加入组合' : '加入组合' }}
+                          </el-button>
                         </div>
                       </div>
                     </template>
@@ -1613,6 +2015,57 @@ function commitRenamePurpose(oldTag) {
         </div>
       </div>
     </el-drawer>
+
+    <!-- 从「已有场外基金」选择：组合加成员的候选集（持有中 / 已清仓 / 定投中） -->
+    <el-dialog
+      v-model="comboPickerOpen"
+      title="从已有基金选择"
+      width="92%"
+      :close-on-click-modal="false"
+      @closed="closeComboPicker"
+    >
+      <div class="muted" style="font-size: 12px; margin-bottom: 10px">
+        候选来自你的持仓、清仓记录和已有定投计划（仅场外基金）。选中的基金会填回「加成员」表单，不会直接写入。
+        已在本组合内的基金会被拒绝；已有独立定投或在其他组合里的，确认后会改为归入本组合。
+      </div>
+      <el-select
+        v-model="comboPickerSel"
+        multiple
+        filterable
+        collapse-tags
+        collapse-tags-tooltip
+        placeholder="输入基金名或 6 位代码筛选，可多选"
+        style="width: 100%"
+      >
+        <el-option-group v-for="g in comboFundGroups" :key="g.key" :label="g.label">
+          <el-option
+            v-for="o in g.items"
+            :key="o.code"
+            :label="`${o.name} ${o.code}`"
+            :value="o.code"
+            :disabled="o.disabled"
+          >
+            <div class="row between" style="gap: 12px">
+              <span>{{ o.name }}<span class="muted" style="font-size: 11px"> {{ o.code }}</span></span>
+              <span class="muted" style="font-size: 11px">
+                <template v-if="o.disabled">场内基金，不可加定投</template>
+                <template v-else-if="o.amount">建议 ¥{{ o.amount }}</template>
+                <template v-else>无金额记录</template>
+              </span>
+            </div>
+          </el-option>
+        </el-option-group>
+      </el-select>
+      <div v-if="!comboFundGroups.some((g) => g.items.length)" class="muted" style="font-size: 13px; margin-top: 12px">
+        还没有可选的场外基金记录，先买过场外基金或建过定投计划再来选。
+      </div>
+      <template #footer>
+        <div class="row gap8" style="justify-content: flex-end">
+          <el-button size="small" @click="closeComboPicker">取消</el-button>
+          <el-button size="small" type="primary" @click="applyComboPicker">回填到加成员</el-button>
+        </div>
+      </template>
+    </el-dialog>
 
     <!-- 手动记本期：待办清单批量确认 / 单只快速记录 -->
     <SipTodoDialog v-model="showSipTodo" @saved="onSipSaved" />
@@ -1938,6 +2391,25 @@ function commitRenamePurpose(oldTag) {
   margin-top: 10px;
   padding-top: 10px;
   border-top: 1px dashed var(--border);
+}
+/* 批量加成员：每只一行独立金额与费率 */
+.combo-batch {
+  margin-bottom: 12px;
+}
+.combo-batch-tip {
+  font-size: 12px;
+  color: var(--text-2, #666);
+  margin-bottom: 6px;
+}
+.combo-batch-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.combo-batch-row:last-child {
+  border-bottom: none;
 }
 
 .tag-name {
