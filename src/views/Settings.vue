@@ -565,6 +565,8 @@ const comboForm = reactive(comboEmptyForm())
 const comboPickerOpen = ref(false)
 const comboPickerSel = ref([])
 const comboBatchRows = ref([])
+// 批量加入组合的提交中状态：防止重复点击，并给按钮一个可见的进行中反馈
+const comboSubmitting = ref(false)
 let comboBatchKey = 0
 
 function comboEmptyForm() {
@@ -741,14 +743,18 @@ async function comboAddMember(c) {
     resolve = conflict.type === CONFLICT_STANDALONE ? 'removeStandalone' : 'moveFromOtherCombo'
   }
 
-  const r = await settings.addSipComboMember(
-    c.id,
-    { ...comboForm, code, name: comboForm.name || '' },
-    resolve
-  )
+  const r = await settings
+    .addSipComboMember(c.id, { ...comboForm, code, name: comboForm.name || '' }, resolve)
+    .catch((e) => {
+      // 兜底：异常必须让用户看到，否则界面会表现为「点了没反应」
+      const msg = (e && e.message) || String(e)
+      ElMessage.error('加入组合失败：' + msg)
+      return null
+    })
   if (!r || !r.ok) {
     if (r && r.reason === 'duplicate') return ElMessage.warning('该基金已在本组合内，已拒绝重复添加')
     if (r && r.reason === 'needConfirm') return ElMessage.warning('该基金已有其他定投归属，需确认后才能加入')
+    if (!r) return
     return ElMessage.warning('加入组合失败')
   }
   ElMessage.success('已加入组合')
@@ -1000,6 +1006,20 @@ function cancelComboAdding() {
  * 但整批只确认一次；部分失败不回滚已成功的成员。
  */
 async function comboAddMembersBatch(c) {
+  if (comboSubmitting.value) return
+  comboSubmitting.value = true
+  try {
+    await comboAddMembersBatchInner(c)
+  } catch (e) {
+    // 兜底：任何未预期的异常都必须让用户看到，否则界面会表现为「点了没反应」
+    const msg = (e && e.message) || String(e)
+    ElMessage.error('批量加入组合失败：' + msg)
+  } finally {
+    comboSubmitting.value = false
+  }
+}
+
+async function comboAddMembersBatchInner(c) {
   const rows = (comboBatchRows.value || []).filter((r) => r && isFundCode(r.code))
   if (!rows.length) return ElMessage.warning('请先从「已有基金」选择要加入的基金')
   const dups = []
@@ -1839,6 +1859,8 @@ function commitRenamePurpose(oldTag) {
                           <el-button
                             size="small"
                             type="primary"
+                            :loading="comboSubmitting"
+                            :disabled="comboSubmitting"
                             @click="comboBatchRows.length ? comboAddMembersBatch(c) : comboAddMember(c)"
                           >
                             {{ comboBatchRows.length ? '批量加入组合' : '加入组合' }}

@@ -18,6 +18,8 @@ import { uploadBackup, downloadBackup, parseRepo } from '../services/github'
 import { DEFAULT_PURPOSES } from '../constants'
 import {
   CONFLICT_DUPLICATE,
+  CONFLICT_STANDALONE,
+  CONFLICT_OTHER_COMBO,
   createCombo,
   normalizeMember,
   detectAddComboConflict,
