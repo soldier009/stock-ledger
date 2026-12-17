@@ -62,6 +62,9 @@ CREATE TABLE IF NOT EXISTS trades (
   sip_plan_id TEXT DEFAULT '',
   -- sip_combo_id：定投组合溯源。属于组合时填组合 id，独立计划为空
   sip_combo_id TEXT DEFAULT '',
+  -- sip_period：定投期次号（第 N 期）。按该计划/成员自己的应投日程从 1 开始数；
+  -- 非定投记录恒为 0。老数据不回填（历史记录保持 0）
+  sip_period INTEGER DEFAULT 0,
   created_at TEXT DEFAULT (datetime('now','localtime'))
 );
 CREATE TABLE IF NOT EXISTS stocks (
@@ -114,6 +117,8 @@ function migrate() {
   // 老数据不回填（历史记录保持无溯源），只有新写入的自动记账记录才带这两个值
   try { run('ALTER TABLE trades ADD COLUMN sip_plan_id TEXT DEFAULT ""') } catch {}
   try { run('ALTER TABLE trades ADD COLUMN sip_combo_id TEXT DEFAULT ""') } catch {}
+  // 定投期次号：第 N 期。老数据不回填（历史记录保持 0）
+  try { run('ALTER TABLE trades ADD COLUMN sip_period INTEGER DEFAULT 0') } catch {}
   // ref_id 指向 trades.id：「新建仓」自动生成的入金记录，用这一列精确定位它对应的买入记录，
   // 使两边联动（改金额 / 改日期 / 删除）不再依赖「金额 + 日期」猜测
   try { run('ALTER TABLE cash_flows ADD COLUMN ref_id INTEGER DEFAULT NULL') } catch {}

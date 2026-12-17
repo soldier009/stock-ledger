@@ -3,14 +3,18 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import dayjs from 'dayjs'
 import { ArrowLeft, ArrowRight, View, Hide, Loading, Close } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
 import { usePortfolioStore } from '../stores/portfolio'
 import { useSettingsStore } from '../stores/settings'
 import { fmtMoney, fmtNum, fmtShares, fmtPct, pnlClass, marketLabel, fmtTime, assetClass, assetClassLabel } from '../utils/format'
 import { holdingDayDetail, classifyTradeDayGap, tradedDaysOf } from '../services/calc'
+import { sipTodoList, sipRecordSource } from '../services/sip'
 import { groupBy, PALETTE, CASH_COLOR } from '../utils/composition'
 import NetWorthCurve from '../components/NetWorthCurve.vue'
 import ClosedRounds from '../components/ClosedRounds.vue'
 import DonutChart from '../components/DonutChart.vue'
+import SipTodoDialog from '../components/SipTodoDialog.vue'
+import SipQuickRecord from '../components/SipQuickRecord.vue'
 
 const portfolio = usePortfolioStore()
 const settings = useSettingsStore()
@@ -27,6 +31,33 @@ const sipTotal = computed(() =>
 )
 async function dismissSip() {
   await settings.saveSipNotice(null)
+}
+
+// 定投待办：漏记的期次清单（每源一条，pendingCount 为漏记总数）
+const showSipTodo = ref(false)
+const showSipQuick = ref(false)
+const quickSource = ref(null)
+const sipTodos = computed(() => sipTodoList(settings, portfolio))
+const sipTodoTotal = computed(() =>
+  sipTodos.value.reduce((s, i) => s + (Number(i.amount) || 0), 0)
+)
+const sipTodoCount = computed(() =>
+  sipTodos.value.reduce((s, i) => s + (Number(i.pendingCount) || 0), 0)
+)
+
+/** 从待办清单点「记本期」：取出完整期次源后打开直达表单 */
+function openQuick(sourceId, comboId) {
+  const src = sipRecordSource(settings, portfolio, sourceId, comboId)
+  if (!src) {
+    ElMessage.warning('找不到这个定投源，可能已被删除或停用')
+    return
+  }
+  quickSource.value = src
+  showSipQuick.value = true
+}
+
+function onSipSaved() {
+  // 记录成功后待办清单会自动减少（依赖 portfolio.trades 变化）
 }
 
 const todayChange = computed(() => {
@@ -357,6 +388,36 @@ onMounted(() => {
       </div>
     </div>
 
+    <!-- 定投待办：漏记期次清单，可逐条记本期，也可批量确认 -->
+    <div v-if="sipTodos.length" class="card sip-todo-card">
+      <div class="row between" style="margin-bottom: 8px; align-items: center">
+        <div class="row gap8" style="align-items: center">
+          <span class="section-title">定投待办</span>
+          <span class="sip-todo-badge">待记 {{ sipTodoCount }} 期</span>
+        </div>
+        <el-button size="small" type="primary" @click="showSipTodo = true">批量确认</el-button>
+      </div>
+      <div
+        v-for="t in sipTodos"
+        :key="t.sourceId + '::' + (t.comboId || '')"
+        class="row between sip-todo-item"
+      >
+        <div style="min-width: 0">
+          <div class="sip-todo-name">
+            {{ t.name }}
+            <span v-if="t.comboName" class="sip-todo-combo">{{ t.comboName }}</span>
+          </div>
+          <div class="sip-todo-meta">
+            第 {{ t.period }} 期 · {{ t.date.slice(5) }} · {{ fmtMoney(t.amount, 0) }}
+            <template v-if="t.pendingCount > 1"> · 漏 {{ t.pendingCount }} 期</template>
+          </div>
+        </div>
+        <el-button size="small" text type="primary" @click="openQuick(t.sourceId, t.comboId)">
+          记本期
+        </el-button>
+      </div>
+    </div>
+
     <!-- 净资产卡片：简洁第一层 -->
     <div class="card net-worth-card" @click="showCurve = true">
       <div class="row between" style="margin-bottom: 8px; align-items: center">
@@ -448,6 +509,8 @@ onMounted(() => {
 
     <NetWorthCurve v-model="showCurve" />
     <ClosedRounds v-model="showClosed" />
+    <SipTodoDialog v-model="showSipTodo" @saved="onSipSaved" />
+    <SipQuickRecord v-model="showSipQuick" :source="quickSource" @saved="onSipSaved" />
 
     <!-- 关键指标 -->
     <div class="metrics card">
@@ -845,6 +908,46 @@ onMounted(() => {
   margin-bottom: 12px;
   background: #f0fdf4;
   border: 1px solid #bbf7d0;
+}
+/* 定投待办卡：漏记期次清单 */
+.sip-todo-card {
+  margin-bottom: 12px;
+}
+.sip-todo-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--primary-dark);
+  background: var(--primary-soft, #e8f6f1);
+  border-radius: 5px;
+  padding: 2px 7px;
+}
+.sip-todo-item {
+  padding: 8px 0;
+  border-top: 1px solid var(--border, #eceff3);
+}
+.sip-todo-item:first-of-type {
+  border-top: none;
+}
+.sip-todo-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text, #1f2937);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sip-todo-combo {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--primary-dark);
+  background: var(--primary-soft, #e8f6f1);
+  border-radius: 5px;
+  padding: 2px 6px;
+}
+.sip-todo-meta {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--text-2, #6b7280);
 }
 /* 有失败时偏警示色 */
 .sip-banner.sip-warn {

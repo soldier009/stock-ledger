@@ -6,7 +6,7 @@ import dayjs from 'dayjs'
 import { usePortfolioStore } from '../stores/portfolio'
 import { useSettingsStore } from '../stores/settings'
 import { searchFunds, fetchFundInfo } from '../services/fund'
-import { runSipAutoRecord } from '../services/sip'
+import { runSipAutoRecord, sipTodoList, sipRecordSource, collectSipSources } from '../services/sip'
 import {
   describeStandaloneConflict,
   describeAddComboConflict,
@@ -18,6 +18,9 @@ import { exportBytes, listLocalSnapshots, getLocalSnapshotBytes, listCloudArchiv
 import { exportExcel, exportPdf, buildReportData } from '../services/export'
 import { testConnection, downloadBackup, parseRepo } from '../services/github'
 import { testIpoConnection } from '../services/ipo'
+import { fmtMoney } from '../utils/format'
+import SipTodoDialog from '../components/SipTodoDialog.vue'
+import SipQuickRecord from '../components/SipQuickRecord.vue'
 
 const router = useRouter()
 const portfolio = usePortfolioStore()
@@ -501,6 +504,53 @@ async function sipRecalc() {
     '重新核算结果',
     { confirmButtonText: '知道了', customStyle: { maxWidth: '90vw', whiteSpace: 'pre-wrap' } }
   )
+}
+
+// ===== 手动记本期（快速记录） =====
+// 一次记 1 只：独立计划用 plan.id，组合成员用 member.id + combo.id。
+// 「记本期」只是手动补记最近一期，不推进 lastRun（自动补记仍按原逻辑推进）。
+const showSipTodo = ref(false)
+const showSipQuick = ref(false)
+const quickSource = ref(null)
+
+// 待办清单：sipTodoList 内部只返回启用中的独立计划与组合成员，每源最多 1 条
+const sipTodos = computed(() => sipTodoList(settings, portfolio))
+
+// 汇总卡：计划数 / 每月合计 / 已记期数 / 待记期数
+const sipSummary = computed(() => {
+  const sources = collectSipSources(settings)
+  const months = sources.reduce((sum, s) => {
+    const amount = Number(s.amount) || 0
+    if (s.freq === 'daily') return sum + amount * 30
+    if (s.freq === 'weekly') return sum + amount * 4
+    return sum + amount
+  }, 0)
+  const recorded = (portfolio.trades || []).filter(
+    (t) => !!(t.sip_plan_id && t.sip_plan_id !== '') || !!(t.sip_combo_id && t.sip_combo_id !== '')
+  ).length
+  const pending = sipTodos.value.reduce((sum, t) => sum + (Number(t.pendingCount) || 0), 0)
+  return { count: sources.length, months, recorded, pending }
+})
+
+// 某个源的待记期数；0 表示没有待办（已同步）
+function sipPendingOf(sourceId, comboId) {
+  const t = sipTodos.value.find((x) => x.sourceId === sourceId && x.comboId === (comboId || ''))
+  return t ? Number(t.pendingCount) || 0 : 0
+}
+
+// 打开「记本期」：取该源的手动记录上下文（有待办用待办日期/期次，否则用最近一个已到期应投日）
+function openSipQuick(sourceId, comboId) {
+  const src = sipRecordSource(settings, portfolio, sourceId, comboId)
+  if (!src) {
+    ElMessage.warning('找不到这个定投源，可能已被删除或停用')
+    return
+  }
+  quickSource.value = src
+  showSipQuick.value = true
+}
+
+function onSipSaved() {
+  portfolio.loadData()
 }
 
 // ===== 组合定投（容器 + 成员各自周期金额） =====
@@ -1325,9 +1375,16 @@ function commitRenamePurpose(oldTag) {
                             {{ sipFreqText(m) }} · ¥{{ m.amount }}{{ m.rate != null ? ` · 费率 ${m.rate}%` : '' }}
                             <span v-if="m.lastRun"> · 已记至 {{ m.lastRun }}</span>
                           </div>
+                          <div v-if="c.enabled && m.enabled !== false" class="row gap4" style="margin-top: 6px">
+                            <span v-if="sipPendingOf(m.id, c.id) > 0" class="badge">待记 {{ sipPendingOf(m.id, c.id) }} 期</span>
+                            <span v-else class="badge g">已同步</span>
+                          </div>
                         </div>
                         <el-switch :model-value="m.enabled !== false" @update:model-value="comboMemberToggle(c, m)" />
-                        <el-button size="small" text type="danger" @click="comboMemberRemove(c, m)">移出</el-button>
+                        <div class="row gap4">
+                          <el-button size="small" text @click="openSipQuick(m.id, c.id)">记本期</el-button>
+                          <el-button size="small" text type="danger" @click="comboMemberRemove(c, m)">移出</el-button>
+                        </div>
                       </div>
                     </div>
                     <div v-else class="muted" style="font-size: 13px">这个组合还没有成员</div>
@@ -1392,9 +1449,14 @@ function commitRenamePurpose(oldTag) {
                       {{ sipFreqText(p) }} · ¥{{ p.amount }}{{ p.rate != null ? ` · 费率 ${p.rate}%` : '' }}
                       <span v-if="p.lastRun"> · 已记至 {{ p.lastRun }}</span>
                     </div>
+                    <div v-if="p.enabled" class="row gap4" style="margin-top: 6px">
+                      <span v-if="sipPendingOf(p.id, '') > 0" class="badge">待记 {{ sipPendingOf(p.id, '') }} 期</span>
+                      <span v-else class="badge g">已同步</span>
+                    </div>
                   </div>
                   <el-switch :model-value="p.enabled" @update:model-value="sipToggle(p)" />
                   <div class="row gap4">
+                    <el-button size="small" text @click="openSipQuick(p.id, '')">记本期</el-button>
                     <el-button size="small" text @click="sipEdit(p)">编辑</el-button>
                     <el-button size="small" text type="danger" @click="sipDel(p)">删除</el-button>
                   </div>
@@ -1406,6 +1468,17 @@ function commitRenamePurpose(oldTag) {
                 <el-button @click="sipBatching = true">批量添加</el-button>
                 <el-button @click="comboCreate">新建组合</el-button>
                 <el-button v-if="settings.sipPlans.length || settings.sipCombos.length" text @click="sipRecalc">重新核算</el-button>
+              </div>
+
+              <!-- 汇总卡：计划数 / 每月合计 / 已记期数 / 待记期数 -->
+              <div v-if="sipSummary.count" class="sip-summary">
+                <div class="flex1">
+                  <div style="font-size: 12.5px; line-height: 1.6">
+                    {{ sipSummary.count }} 个计划 · 每月合计 ¥{{ fmtMoney(sipSummary.months, 0) }}<br />
+                    <span style="opacity: 0.8">已记 {{ sipSummary.recorded }} 期 · 待记 {{ sipSummary.pending }} 期</span>
+                  </div>
+                </div>
+                <el-button size="small" :disabled="!sipSummary.pending" @click="showSipTodo = true">批量确认</el-button>
               </div>
             </template>
 
@@ -1540,6 +1613,10 @@ function commitRenamePurpose(oldTag) {
         </div>
       </div>
     </el-drawer>
+
+    <!-- 手动记本期：待办清单批量确认 / 单只快速记录 -->
+    <SipTodoDialog v-model="showSipTodo" @saved="onSipSaved" />
+    <SipQuickRecord v-model="showSipQuick" :source="quickSource" @saved="onSipSaved" />
   </div>
 </template>
 
@@ -1790,6 +1867,32 @@ function commitRenamePurpose(oldTag) {
 }
 .sip-row:last-child {
   border-bottom: none;
+}
+
+/* 手动记本期：待记期数徽章 + 底部汇总卡 */
+.badge {
+  display: inline-block;
+  font-size: 11px;
+  line-height: 1.6;
+  padding: 1px 7px;
+  border-radius: 20px;
+  font-weight: 600;
+  background: var(--warn-soft, #fef6e7);
+  color: #b45309;
+}
+.badge.g {
+  background: var(--primary-soft, #e8f6f1);
+  color: var(--primary-dark, #0b7a5e);
+}
+.sip-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--primary-soft, #e8f6f1);
+  color: var(--primary-dark, #0b7a5e);
 }
 
 /* 组合定投 */

@@ -361,6 +361,7 @@ async function delCash(c) {
             <div class="row gap8 flex1" style="min-width: 0">
               <span class="type-badge" :class="typeClass(t)">{{ typeLabel(t.type, t.market) }}</span>
               <span class="t-name" @click="router.push(`/stock/${t.market}/${t.code}`)">{{ t.name || t.code }}</span>
+              <span v-if="t.sip_period" class="plan-tag">第 {{ t.sip_period }} 期</span>
               <el-tag size="small" effect="plain" type="success">{{ marketLabel(t.market) }}</el-tag>
               <el-tag v-if="t.broker" size="small" effect="plain" type="warning">{{ t.broker }}</el-tag>
             </div>
@@ -627,6 +628,15 @@ async function delCash(c) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.plan-tag {
+  font-size: 10.5px;
+  color: var(--primary-dark);
+  background: var(--primary-soft);
+  border-radius: 5px;
+  padding: 2px 6px;
+  margin-left: 6px;
+  font-weight: 600;
 }
 .t-detail {
   margin-top: 8px;

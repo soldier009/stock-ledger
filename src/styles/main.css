@@ -8,6 +8,10 @@
   --up: #e63946;
   --down: #10b981;
   --border: #eceff3;
+  --primary-soft: #e8f6f1;
+  --warn: #f59e0b;
+  --warn-soft: #fef6e7;
+  --text-3: #9ca3af;
 }
 
 * {
