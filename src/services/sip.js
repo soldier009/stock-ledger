@@ -19,11 +19,15 @@
  */
 import dayjs from 'dayjs'
 import { resolveConfirmNav, subscribeSplit } from './fund'
+import { nextTradingDayOnOrAfter } from './tradingCalendar'
 import { useSettingsStore } from '../stores/settings'
 import { usePortfolioStore } from '../stores/portfolio'
 import { DEFAULT_BROKER } from '../constants'
 
 const MAX_PERIODS = 62 // 单次最多补 62 期，防止异常数据导致死循环
+
+/** 「本期未申购（跳过）」标记：0 元记录的备注前缀，交易列表据此做轻量区分 */
+export const SIP_SKIP_NOTE = '本期未申购（跳过）'
 
 /** 某月「第 day 日」的实际日期（day 超出当月天数时取月末，如 31 日在 2 月记 28/29 日） */
 function monthDay(y, m, day) {
@@ -83,63 +87,25 @@ export function collectSipSources(settings, options = {}) {
 }
 
 /**
- * 计划在 (lastRun, today] 内的应投日列表（升序）。无 lastRun 时从计划创建日起算。
+ * 原始应投日绝对序列（不含顺延）。
+ *
+ * 唯一基准序列：从 created 起算、到 endStr 为止的全部「原始应投日」。
+ * 期次号 = 该日在本序列中的位置（1 起）。
+ * 顺延只改变「这一期记在哪一天」（记账日），不改变「这是第几期」。
  *
  * startFromToday（新建时的「当天生效」开关）：
  * - 缺省 / true：创建日当天算第 1 期（老计划没有这个字段，按此原逻辑执行）
  * - false：创建日当天不算，首期顺延到下一个应投日
  * 只影响第一期；一旦存下（写入计划对象）就不能再改，编辑入口不暴露该开关。
  */
-export function dueDatesOf(plan, todayStr) {
-  const start = plan.lastRun || plan.created
-  if (!start) return []
-  const dates = []
-  if (plan.freq === 'weekly' || plan.freq === 'daily') {
-    const fromToday = plan.startFromToday !== false
-    let d = dayjs(plan.lastRun ? plan.lastRun : start).add(plan.lastRun ? 1 : fromToday ? 0 : 1, 'day')
-    const end = dayjs(todayStr)
-    while (!d.isAfter(end) && dates.length < MAX_PERIODS) {
-      // daily：每天都投；weekly：只投选定的星期几
-      if (plan.freq === 'daily' || d.day() === Number(plan.weekday)) dates.push(d.format('YYYY-MM-DD'))
-      d = d.add(1, 'day')
-    }
-    return dates
-  }
-  // 月度：day=1..31
-  const day = Math.min(31, Math.max(1, Number(plan.day) || 1))
-  let y = dayjs(start).year()
-  let m = dayjs(start).month()
-  const end = dayjs(todayStr)
-  while (y * 12 + m <= end.year() * 12 + end.month() && dates.length < MAX_PERIODS) {
-    const cand = monthDay(y, m, day)
-    // 首期口径：当天生效 → cand >= created；不生效 → 首期顺延（cand 必须晚于 created）
-    const ok = plan.lastRun ? cand > plan.lastRun : plan.startFromToday === false ? cand > plan.created : cand >= plan.created
-    if (ok && !dayjs(cand).isAfter(end)) dates.push(cand)
-    m++
-    if (m > 11) {
-      m = 0
-      y++
-    }
-  }
-  return dates
-}
+const MAX_RAW_PERIODS = 2000 // 原始序列最大长度（与历史 scheduleOf 的 2000 上限一致）
 
-/**
- * 完整期次日程：从计划创建日（created）起算、到 todayStr 为止的全部应投日（升序）。
- *
- * 与 dueDatesOf 的分工：
- * - dueDatesOf 依赖 lastRun，只给「上次之后」的期次，供自动补记用；
- * - scheduleOf 是绝对序列，供算「第 N 期」。期次号必须基于它，
- *   否则 lastRun 一推进，期次号就会跟着漂移。
- *
- * 首期口径与 dueDatesOf 完全一致（当天生效 / 顺延），保证两边不会算出两套期次。
- */
-export function scheduleOf(src, todayStr, limit = MAX_PERIODS) {
+function rawScheduleOf(src, endStr, limit = MAX_RAW_PERIODS) {
   const created = src && src.created
   if (!created) return []
   const fromToday = src.startFromToday !== false
   const dates = []
-  const end = dayjs(todayStr)
+  const end = dayjs(endStr)
   if (src.freq === 'weekly' || src.freq === 'daily') {
     let d = dayjs(created).add(fromToday ? 0 : 1, 'day')
     while (!d.isAfter(end) && dates.length < limit) {
@@ -155,6 +121,7 @@ export function scheduleOf(src, todayStr, limit = MAX_PERIODS) {
   let m = dayjs(created).month()
   while (y * 12 + m <= end.year() * 12 + end.month() && dates.length < limit) {
     const cand = monthDay(y, m, day)
+    // 首期口径：当天生效 → cand >= created；不生效 → 首期顺延（cand 必须晚于 created）
     const ok = fromToday ? cand >= created : cand > created
     if (ok && !dayjs(cand).isAfter(end)) dates.push(cand)
     m++
@@ -166,23 +133,144 @@ export function scheduleOf(src, todayStr, limit = MAX_PERIODS) {
   return dates
 }
 
-/**
- * 某个应投日是该期次源的第几期（1 起）。不在日程里返回 0。
- */
-export function periodNumberOf(src, date) {
-  if (!src || !date) return 0
-  const sched = scheduleOf(src, date, 2000)
-  const i = sched.indexOf(date)
-  return i >= 0 ? i + 1 : 0
+/** 是否启用「跳过节假日」（顺延到节后首个交易日） */
+function skipHolidaysOn(src) {
+  return !!(src && src.skipHolidays === true)
 }
 
 /**
- * 定投待办清单：每个期次源取「最新一期尚未记录的应投日」。
+ * 记账日：这一期实际记在哪一天。
+ * - 未开启「跳过节假日」：就是原始应投日（与旧行为完全一致）
+ * - 开启后：非交易日顺延到节后首个交易日
+ */
+function bookingDateOf(src, raw) {
+  if (!skipHolidaysOn(src)) return raw
+  return nextTradingDayOnOrAfter(raw)
+}
+
+/**
+ * 记账分组：把原始应投日按「记账日」分组。
+ *
+ * 顺延映射 f(raw) = 节后首个交易日 是单调不减的，所以落点相同的原始日必然是连续一段，
+ * 分组可以顺着枚举直接切出来，无需闭式公式。
+ * 每个分组：
+ * - date：记账日（这一组记在哪一天）
+ * - raws：组内全部原始应投日（升序）
+ * - period：组内最后一期的绝对期次号（合并后只用这一个期次号）
+ *
+ * 组完整性：f(raw) >= raw ⇒ 组内原始日 ≤ 记账日；
+ * 只要记账日 ≤ today，该组必然完整（枚举到 today 就能拿到全部 raws），
+ * 因此组期数与末期期次号在整个生命周期内稳定，不会因「假期还没过完」而漂移。
+ */
+function bookGroupsOf(src, endStr, limit = MAX_RAW_PERIODS) {
+  const raws = rawScheduleOf(src, endStr, limit)
+  const groups = []
+  let cur = null
+  for (let i = 0; i < raws.length; i++) {
+    const raw = raws[i]
+    const bk = bookingDateOf(src, raw)
+    if (!cur || cur.date !== bk) {
+      cur = { date: bk, raws: [raw], period: i + 1 }
+      groups.push(cur)
+    } else {
+      cur.raws.push(raw)
+      cur.period = i + 1
+    }
+  }
+  return groups
+}
+
+/** 记账日已到的分组（记账日晚于今天的还没到，不算待办） */
+function dueGroupsOf(src, todayStr, limit = MAX_RAW_PERIODS) {
+  const today = todayStr || dayjs().format('YYYY-MM-DD')
+  return bookGroupsOf(src, today, limit).filter((g) => g.date <= today)
+}
+
+/**
+ * 分组内「还没处理」的原始应投日。
+ * watermark = 已处理到的原始应投日（lastRun 存的即为此值）。
+ */
+function pendingRawsOf(group, watermark) {
+  if (!watermark) return group.raws.slice()
+  return group.raws.filter((r) => r > watermark)
+}
+
+/**
+ * 待记分组：已到期、且既没被交易查重命中、也没被 watermark 吃掉的分组。
+ * count = 该组还欠的期数（合并组可能只欠一部分）。
+ */
+function pendingGroupsOf(src, todayStr, trades, watermark, limit = MAX_RAW_PERIODS) {
+  const out = []
+  for (const g of dueGroupsOf(src, todayStr, limit)) {
+    const dup = trades.some(
+      (t) => t.market === 'O' && t.code === src.code && t.date === g.date && t.type === 'buy'
+    )
+    if (dup) continue
+    const raws = pendingRawsOf(g, watermark)
+    if (!raws.length) continue
+    out.push({ date: g.date, raws, count: raws.length, period: g.period })
+  }
+  return out
+}
+
+/**
+ * 计划在 (lastRun, today] 内的应投记账日列表（升序）。无 lastRun 时从计划创建日起算。
+ *
+ * 返回「记账日」：开启「跳过节假日」后，休市日的期次落点为节后首个交易日；
+ * 多期顺延到同一天时合并为一个记账日。
+ */
+export function dueDatesOf(plan, todayStr) {
+  const watermark = (plan && plan.lastRun) || ''
+  const dates = []
+  for (const g of bookGroupsOf(plan, todayStr)) {
+    const raws = pendingRawsOf(g, watermark)
+    if (!raws.length) continue
+    dates.push(g.date)
+    if (dates.length >= MAX_PERIODS) break
+  }
+  return dates
+}
+
+/**
+ * 完整期次日程：从计划创建日（created）起算、到 todayStr 为止的全部记账日（升序、去重）。
+ *
+ * 与 dueDatesOf 的分工：
+ * - dueDatesOf 依赖 lastRun，只给「上次之后」的期次，供自动补记用；
+ * - scheduleOf 是绝对序列，供算「第 N 期」。期次号必须基于它，
+ *   否则 lastRun 一推进，期次号就会跟着漂移。
+ *
+ * 开启「跳过节假日」后，多期顺延到同一天会合并成一个记账日。
+ */
+export function scheduleOf(src, todayStr, limit = MAX_PERIODS) {
+  const dates = []
+  for (const g of bookGroupsOf(src, todayStr)) {
+    dates.push(g.date)
+    if (dates.length >= limit) break
+  }
+  return dates
+}
+
+/**
+ * 某个记账日是该期次源的第几期（1 起）。不在日程里返回 0。
+ * 合并组返回组内最后一期的期次号。
+ */
+export function periodNumberOf(src, date) {
+  if (!src || !date) return 0
+  for (const g of bookGroupsOf(src, date)) {
+    if (g.date === date) return g.period
+  }
+  return 0
+}
+
+/**
+ * 定投待办清单：每个期次源取「最新一组尚未记录的应投记账日」。
  *
  * 口径：
  * - 只看启用中的源（停用的计划/成员不产生待办）；
- * - 「已记录」按全局查重：同基金 + 同应投日 + 买入（手动补录过也算已记）；
- * - 每个源最多 1 项待办（漏了多期时以最新一期为准，避免清单被历史欠账淹没）。
+ * - 「已记录」按全局查重：同基金 + 同记账日 + 买入（手动补录过也算已记）；
+ * - 每个源最多 1 项待办（漏了多期时以最新一组为准，避免清单被历史欠账淹没）；
+ * - pendingCount 记全部漏记期数（badge 用），开启「跳过节假日」后一个记账日
+ *   可能合并了多期，期数按原始应投日计。
  */
 export function sipTodoList(settings, portfolio, todayStr) {
   const today = todayStr || dayjs().format('YYYY-MM-DD')
@@ -190,33 +278,32 @@ export function sipTodoList(settings, portfolio, todayStr) {
   const trades = (portfolio && portfolio.trades) || []
   const out = []
   for (const src of sources) {
-    const sched = scheduleOf(src, today, 2000)
-    let pending = null
+    // 待办只看「有没有记过」，不看 lastRun：与旧口径一致（手动记了当期也要能补记后面的期）
+    const groups = pendingGroupsOf(src, today, trades, '')
+    if (!groups.length) continue
     let pendingCount = 0
-    for (let i = 0; i < sched.length; i++) {
-      const d = sched[i]
-      const dup = trades.some((t) => t.market === 'O' && t.code === src.code && t.date === d && t.type === 'buy')
-      if (!dup) {
-        // pending 取最新一期（清单每源只列一条），pendingCount 记全部漏记期数（badge 用）
-        pendingCount++
-        pending = { date: d, period: i + 1 }
-      }
-    }
-    if (!pending) continue
+    for (const g of groups) pendingCount += g.count
+    // 取最新一组作为清单条目
+    const latest = groups[groups.length - 1]
+    const per = Number(src.amount) || 0
     out.push({
       sourceId: src.sourceId,
       comboId: src.comboId,
       comboName: src.comboName,
       code: src.code,
       name: src.name || src.code,
-      amount: Number(src.amount) || 0,
+      // 合并组需要一次投多期的钱：金额 = 单期 × 该组期数
+      amount: Math.round(per * latest.count * 100) / 100,
+      perAmount: per,
+      count: latest.count,
+      merged: latest.count > 1,
       rate: src.rate === undefined || src.rate === null ? null : Number(src.rate),
       noCash: src.noCash !== false,
       freq: src.freq,
       day: src.day,
       weekday: src.weekday,
-      date: pending.date,
-      period: pending.period,
+      date: latest.date,
+      period: latest.period,
       pendingCount
     })
   }
@@ -225,12 +312,12 @@ export function sipTodoList(settings, portfolio, todayStr) {
 }
 
 /**
- * 最近一个已到期的应投日（没有待办时手动记本期用它做默认日期）。
+ * 最近一个已到期的应投记账日（没有待办时手动记本期用它做默认日期）。
  */
 export function lastDueDateOf(src, todayStr) {
   const today = todayStr || dayjs().format('YYYY-MM-DD')
-  const sched = scheduleOf(src, today, 2000)
-  return sched.length ? sched[sched.length - 1] : ''
+  const groups = dueGroupsOf(src, today, MAX_RAW_PERIODS)
+  return groups.length ? groups[groups.length - 1].date : ''
 }
 
 /**
@@ -279,17 +366,14 @@ export async function recordSipPeriod(src, options = {}) {
   const settings = useSettingsStore()
   const portfolio = usePortfolioStore()
   const date = options.date || dayjs().format('YYYY-MM-DD')
-  const amount = Number(options.amount !== undefined ? options.amount : src.amount) || 0
-  if (!(amount > 0)) return { ok: false, code: 'amount', message: '申购金额需大于 0' }
-  const rate =
-    options.rate !== undefined && options.rate !== null && options.rate !== ''
-      ? Number(options.rate)
-      : src.rate !== undefined && src.rate !== null
-        ? Number(src.rate)
-        : Number(settings.fundFee.buy) || 0
+  const rawAmount = options.amount !== undefined ? options.amount : src.amount
+  const amount = Number(rawAmount)
+  if (!Number.isFinite(amount)) return { ok: false, code: 'amount', message: '申购金额需为数字' }
+  if (amount < 0) return { ok: false, code: 'amount', message: '申购金额不能为负数' }
   const noCash = options.noCash !== undefined ? !!options.noCash : src.noCash !== false
+  const period = Number(options.period) || periodNumberOf(src, date)
 
-  // 查重：同一只基金 + 同一应投日已记过 → 提示已存在，不重复落库
+  // 查重：同一只基金 + 同一应投记账日已记过 → 提示已存在，不重复落库
   const dup = portfolio.trades.find(
     (t) => t.market === 'O' && t.code === src.code && t.date === date && t.type === 'buy'
   )
@@ -302,6 +386,54 @@ export async function recordSipPeriod(src, options = {}) {
     }
   }
 
+  // 金额为 0：本期实际未申购（当期没扣钱 / 主动放弃），落一条 0 元标记记录。
+  // 不取净值、不算份额，金额与份额全为 0 → 持仓、现金、盈亏均不受影响。
+  if (amount === 0) {
+    await portfolio.addTrade({
+      date,
+      market: 'O',
+      code: src.code,
+      name: src.name || src.code,
+      type: 'buy',
+      shares: 0,
+      price: 0,
+      fee: 0,
+      tax: 0,
+      amount: 0,
+      pay_amount: 0,
+      no_cash: noCash ? 1 : 0,
+      note: SIP_SKIP_NOTE,
+      tag: [],
+      purpose: '',
+      broker: src.broker || portfolio.defaultBroker || DEFAULT_BROKER,
+      // 溯源：独立计划填 plan.id / 组合成员填 member.id，组合成员另填组合 id
+      sip_plan_id: src.sourceId || '',
+      sip_combo_id: src.comboId || '',
+      sip_period: period,
+      nav_pending: 0,
+      nav_rate: 0,
+      nav_pending_date: ''
+    })
+    return {
+      ok: true,
+      skipped: true,
+      date,
+      period,
+      shares: 0,
+      fee: 0,
+      nav: 0,
+      navDate: '',
+      message: '已记为「本期未申购」'
+    }
+  }
+
+  const rate =
+    options.rate !== undefined && options.rate !== null && options.rate !== ''
+      ? Number(options.rate)
+      : src.rate !== undefined && src.rate !== null
+        ? Number(src.rate)
+        : Number(settings.fundFee.buy) || 0
+
   let nav
   try {
     nav = await resolveConfirmNav(src.code, date)
@@ -313,7 +445,6 @@ export async function recordSipPeriod(src, options = {}) {
 
   const pending = !!nav.pending
   const { shares, fee } = subscribeSplit(amount, rate, navValue)
-  const period = Number(options.period) || periodNumberOf(src, date)
   // 暂估时的备注必须带「请确认后核对份额」标记，navReconcile 认这个前缀做自动核对
   const note = pending
     ? `申购确认中：暂按 ${nav.date} 净值 ${navValue} 估算，请确认后核对份额；定投`
@@ -377,22 +508,29 @@ export async function runSipAutoRecord() {
   let waiting = 0
   const waitingList = []
   for (const src of sources) {
-    // 期次号必须基于绝对日程（scheduleOf），不能用 dueDatesOf 的相对序列，
-    // 否则漏记过几期时会把「第 N 期」算错。
-    const sched = scheduleOf(src, today, 2000)
-    for (const d of dueDatesOf(src, today)) {
-      // 本地查重：同基金同应投日已有一笔买入（含手动补录）→ 视为已记，推进 lastRun
+    // 按「记账分组」遍历：开启「跳过节假日」后，多期可能顺延到同一天，
+    // 此时合并为一笔（金额 = 单期 × 期数，期次号取组内最后一期）。
+    // watermark（lastRun）存的是「原始应投日」，所以只取组内尚未处理的原始日。
+    const groups = dueGroupsOf(src, today, MAX_RAW_PERIODS)
+    let processed = 0
+    for (const g of groups) {
+      if (processed >= MAX_PERIODS) break // 单次最多补 MAX_PERIODS 组，防止久未打开时一次性狂记
+      processed++
+      const raws = pendingRawsOf(g, src.lastRun || '')
+      if (!raws.length) continue
+      const count = raws.length
+      // 本地查重：同基金同记账日已有一笔买入（含手动补录）→ 视为已记，推进 lastRun
       const dup = portfolio.trades.some(
-        (t) => t.market === 'O' && t.code === src.code && t.date === d && t.type === 'buy'
+        (t) => t.market === 'O' && t.code === src.code && t.date === g.date && t.type === 'buy'
       )
       if (dup) {
-        skipped.push({ date: d, code: src.code, name: src.name || src.code, amount: src.amount })
-        await markSourceRun(settings, src, d)
+        skipped.push({ date: g.date, code: src.code, name: src.name || src.code, amount: src.amount, count })
+        await markSourceRun(settings, src, raws[raws.length - 1])
         continue
       }
       let nav
       try {
-        nav = await resolveConfirmNav(src.code, d)
+        nav = await resolveConfirmNav(src.code, g.date)
       } catch {
         failed = true
         break // 网络失败：本次停止该源，lastRun 未推进，下次打开重试
@@ -400,12 +538,13 @@ export async function runSipAutoRecord() {
       if (nav.pending) {
         // 应投日净值未公布：等下次打开按真实净值记，不暂估
         waiting++
-        waitingList.push({ date: d, code: src.code, name: src.name || src.code, latest: nav.date })
+        waitingList.push({ date: g.date, code: src.code, name: src.name || src.code, latest: nav.date })
         break
       }
-      const { shares, fee } = subscribeSplit(src.amount, src.rate ?? settings.fundFee.buy, nav.nav)
+      const total = Math.round((Number(src.amount) || 0) * count * 100) / 100
+      const { shares, fee } = subscribeSplit(total, src.rate ?? settings.fundFee.buy, nav.nav)
       await portfolio.addTrade({
-        date: d,
+        date: g.date,
         market: 'O',
         code: src.code,
         name: src.name || src.code,
@@ -415,21 +554,23 @@ export async function runSipAutoRecord() {
         fee,
         tax: 0,
         amount: 0,
-        // 定投按金额申购：存下每期实付金额，编辑时可原样回填
-        pay_amount: Math.round((Number(src.amount) || 0) * 100) / 100,
+        // 定投按金额申购：存下每笔实付金额，编辑时可原样回填
+        // 合并组记的是多期之和
+        pay_amount: total,
         no_cash: src.noCash ? 1 : 0,
-        note: '定投',
+        note: count > 1 ? `定投（合并 ${count} 期）` : '定投',
         tag: [],
         purpose: '',
         broker: src.broker || portfolio.defaultBroker || DEFAULT_BROKER,
         // 溯源：独立计划填 plan.id / 组合成员填 member.id，组合成员另填组合 id
         sip_plan_id: src.sourceId || '',
         sip_combo_id: src.comboId || '',
-        // 期次号：该应投日在绝对日程中的位置（1 起），不在日程里则 0
-        sip_period: Math.max(0, sched.indexOf(d) + 1)
+        // 期次号：该记账日所在组内最后一期的绝对期次号（1 起）
+        sip_period: g.period
       })
-      await markSourceRun(settings, src, d)
-      items.push({ date: d, code: src.code, name: src.name || src.code, amount: src.amount })
+      // watermark 推进到组内最后一个原始应投日（原始域，与「已处理到哪一期」对齐）
+      await markSourceRun(settings, src, raws[raws.length - 1])
+      items.push({ date: g.date, code: src.code, name: src.name || src.code, amount: total, count, period: g.period })
     }
   }
   if (items.length || skipped.length || failed) {

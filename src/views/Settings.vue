@@ -341,7 +341,8 @@ const WEEKDAYS = [
 ]
 
 function sipEmptyForm() {
-  return { id: '', code: '', name: '', amount: null, freq: 'monthly', day: 8, weekday: 1, rate: null, noCash: true }
+  // skipHolidays：应投日遇休市（周末/节假日）是否顺延到节后首个交易日
+  return { id: '', code: '', name: '', amount: null, freq: 'monthly', day: 8, weekday: 1, rate: null, noCash: true, skipHolidays: false }
 }
 const sipEditing = ref(false)
 const sipForm = reactive(sipEmptyForm())
@@ -571,7 +572,8 @@ let comboBatchKey = 0
 
 function comboEmptyForm() {
   // startFromToday：加入当天是否算第 1 期（true＝当天生效；false＝首期顺延到下一个应投日）
-  return { code: '', name: '', amount: null, freq: 'monthly', day: 8, weekday: 1, rate: null, noCash: true, startFromToday: true }
+  // skipHolidays：成员应投日遇休市是否顺延到节后首个交易日
+  return { code: '', name: '', amount: null, freq: 'monthly', day: 8, weekday: 1, rate: null, noCash: true, startFromToday: true, skipHolidays: false }
 }
 function resetComboForm() {
   Object.assign(comboForm, comboEmptyForm())
@@ -1147,11 +1149,11 @@ async function comboAddMembersBatchInner(c) {
 // batch.startFromToday 与单条表单同一个开关：批量面板一次创建多个计划，
 // 开关对本次创建的全部计划统一生效（样图 n3）。
 const sipBatching = ref(false)
-const batch = reactive({ freq: 'daily', day: 8, weekday: 1, noCash: true, startFromToday: true })
+const batch = reactive({ freq: 'daily', day: 8, weekday: 1, noCash: true, startFromToday: true, skipHolidays: false })
 const batchRows = ref([{ key: 1, code: '', name: '', amount: null, rate: null }])
 let batchKey = 1
 function resetBatch() {
-  Object.assign(batch, { freq: 'daily', day: 8, weekday: 1, noCash: true, startFromToday: true })
+  Object.assign(batch, { freq: 'daily', day: 8, weekday: 1, noCash: true, startFromToday: true, skipHolidays: false })
   batchRows.value = [{ key: ++batchKey, code: '', name: '', amount: null, rate: null }]
 }
 function addBatchRow() {
@@ -1242,7 +1244,9 @@ async function saveSipBatch() {
       enabled: true,
       lastRun: '',
       // 当天生效：批量面板的开关对本次创建的全部计划统一生效
-      startFromToday: batch.startFromToday !== false
+      startFromToday: batch.startFromToday !== false,
+      // 节假日顺延：批量面板的开关对本次创建的全部计划统一生效
+      skipHolidays: batch.skipHolidays === true
     })
   }
   await settings.saveSipPlans(list)
@@ -1769,6 +1773,7 @@ function commitRenamePurpose(oldTag) {
                           </div>
                           <div class="muted" style="font-size: 12px; margin-top: 2px">
                             {{ sipFreqText(m) }} · ¥{{ m.amount }}{{ m.rate != null ? ` · 费率 ${m.rate}%` : '' }}
+                            <span v-if="m.skipHolidays"> · 节假日顺延</span>
                             <span v-if="m.lastRun"> · 已记至 {{ m.lastRun }}</span>
                           </div>
                           <div v-if="c.enabled && m.enabled !== false" class="row gap4" style="margin-top: 6px">
@@ -1846,6 +1851,19 @@ function commitRenamePurpose(oldTag) {
                           </div>
                           <el-switch v-model="comboForm.startFromToday" style="margin-top: 2px" />
                         </div>
+                        <!-- 「跳过节假日」开关：应投日遇休市顺延到节后首个交易日；多期顺延到同一天会合并为一笔 -->
+                        <div class="row between" style="margin-bottom: 12px; align-items: flex-start">
+                          <div class="flex1">
+                            <div style="font-size: 13px">跳过节假日（顺延到节后首个交易日）</div>
+                            <div class="muted" style="font-size: 12px; margin-top: 2px">
+                              开启：应投日遇周末或法定休市，顺延到节后第一个交易日；多期顺延到同一天会合并为一笔，总投入不变
+                            </div>
+                            <div v-if="comboBatchRows.length" class="muted" style="font-size: 12px; margin-top: 2px">
+                              对本次加入的全部成员统一生效
+                            </div>
+                          </div>
+                          <el-switch v-model="comboForm.skipHolidays" style="margin-top: 2px" />
+                        </div>
                         <div class="row gap8" style="margin-bottom: 12px">
                           <span style="font-size: 13px; flex: 1">钱从银行卡 / 理财通出（不动券商现金）</span>
                           <el-switch v-model="comboForm.noCash" />
@@ -1885,6 +1903,7 @@ function commitRenamePurpose(oldTag) {
                     </div>
                     <div class="muted" style="font-size: 12px; margin-top: 2px">
                       {{ sipFreqText(p) }} · ¥{{ p.amount }}{{ p.rate != null ? ` · 费率 ${p.rate}%` : '' }}
+                      <span v-if="p.skipHolidays"> · 节假日顺延</span>
                       <span v-if="p.lastRun"> · 已记至 {{ p.lastRun }}</span>
                     </div>
                     <div v-if="p.enabled" class="row gap4" style="margin-top: 6px">
@@ -1941,6 +1960,14 @@ function commitRenamePurpose(oldTag) {
                   <div class="muted" style="font-size: 12px; margin-top: 2px">对本次创建的全部计划统一生效</div>
                 </div>
                 <el-switch v-model="batch.startFromToday" style="margin-top: 2px" />
+              </div>
+              <!-- 批量面板的「跳过节假日」开关：应投日遇休市顺延到节后首个交易日 -->
+              <div class="row between" style="margin-bottom: 12px; align-items: flex-start">
+                <div class="flex1">
+                  <div style="font-size: 13px">跳过节假日（顺延到节后首个交易日）</div>
+                  <div class="muted" style="font-size: 12px; margin-top: 2px">对本次创建的全部计划统一生效；多期顺延到同一天会合并为一笔，总投入不变</div>
+                </div>
+                <el-switch v-model="batch.skipHolidays" style="margin-top: 2px" />
               </div>
               <div class="row gap8" style="margin-bottom: 12px">
                 <span style="font-size: 13px; flex: 1">钱从银行卡 / 理财通出（不动券商现金）</span>
@@ -2024,6 +2051,16 @@ function commitRenamePurpose(oldTag) {
               </div>
               <div v-if="!sipForm.id" class="muted" style="margin: -6px 0 12px; font-size: 12px">
                 该开关只影响第一期的起算日；计划存下后不能改首期，想改需删掉重建。
+              </div>
+              <!-- 「跳过节假日」开关：新建与编辑都可见（存下后允许随时改） -->
+              <div class="row between" style="margin-bottom: 12px; align-items: flex-start">
+                <div class="flex1">
+                  <div style="font-size: 13px">跳过节假日（顺延到节后首个交易日）</div>
+                  <div class="muted" style="font-size: 12px; margin-top: 2px">
+                    开启：应投日遇周末或法定休市，顺延到节后第一个交易日；多期顺延到同一天会合并为一笔，总投入不变
+                  </div>
+                </div>
+                <el-switch v-model="sipForm.skipHolidays" style="margin-top: 2px" />
               </div>
               <div class="row between" style="margin-bottom: 12px">
                 <span style="font-size: 13px">钱从银行卡 / 理财通出（不动券商现金）</span>
