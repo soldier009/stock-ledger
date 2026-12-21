@@ -10,6 +10,7 @@ import { calcBrokerFee } from '../utils/fee'
 import { debounce } from '../utils/debounce'
 import { DEFAULT_BROKER } from '../constants'
 import { subscribeSplit, redeemSplit } from '../services/fund'
+import { SIP_SKIP_NOTE } from '../services/sip'
 
 const visible = defineModel({ type: Boolean, default: false })
 const props = defineProps({
@@ -77,6 +78,21 @@ const fundTradeMode = computed(() => isFundBuy.value || isFundSell.value)
 // 建仓记录是「按份额 + 单位净值 + 申购费」录进来的（见 StockEntryForm），
 // 编辑时保持份额口径，避免按金额折算把建仓的份额语义改掉
 const isInitialRecord = computed(() => !!props.trade && props.trade.origin === 'initial')
+// 0 元「本期未申购（跳过）」标记记录（定投当期实际未发生）：
+// 这类记录原本会被「申购金额 / 确认份额 / 确认净值」三条校验全部拦死，导致只能删不能改。
+// 这里放开：原样保存仍是 0 元标记；补填了真实数值则视为转为正常申购。
+const isSkipRecord = computed(
+  () => !!props.trade && String(props.trade.note || '').indexOf(SIP_SKIP_NOTE) === 0
+)
+// 是否已补填真实数值（申购金额 / 份额 / 净值任一为正）：一旦补填即视为转为正常申购
+const skipFilled = computed(() => {
+  if (!isSkipRecord.value) return false
+  return (
+    (Number(fundAmount.value) || 0) > 0 ||
+    (Number(form.shares) || 0) > 0 ||
+    (Number(form.price) || 0) > 0
+  )
+})
 
 const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100
 const round3 = (v) => Math.round((Number(v) || 0) * 1000) / 1000
@@ -537,19 +553,26 @@ async function submit() {
   if (!code) return ElMessage.warning('请输入股票代码')
   const t = form.type
   const fund = fundTradeMode.value // 场外基金申购/赎回：走独立口径
+  // 0 元「本期未申购（跳过）」标记记录：未补填任何真实数值时允许原样保存，
+  // 不再走「申购金额 / 确认份额 / 确认净值」三条校验（否则这条记录只能删不能改）
+  const skipKeep = isSkipRecord.value && !skipFilled.value
   if (t === 'div') {
     if (!form.amount || Number(form.amount) <= 0) return ElMessage.warning('请输入分红金额')
   } else if (t === 'gift') {
     if (!form.shares || Number(form.shares) <= 0) return ElMessage.warning('请输入送股数量')
   } else if (fund) {
-    // 场外基金：申购按金额（可切按份额），赎回按份额；净值是必填的成交口径
-    if (isFundBuy.value && fundMode.value === 'amount' && (!fundAmount.value || Number(fundAmount.value) <= 0)) {
-      return ElMessage.warning('请输入申购金额')
+    // 0 元「本期未申购（跳过）」标记记录：未补填任何真实数值时允许原样保存，
+    // 不再走「申购金额 / 确认份额 / 确认净值」三条校验（否则这条记录只能删不能改）
+    if (!skipKeep) {
+      // 场外基金：申购按金额（可切按份额），赎回按份额；净值是必填的成交口径
+      if (isFundBuy.value && fundMode.value === 'amount' && (!fundAmount.value || Number(fundAmount.value) <= 0)) {
+        return ElMessage.warning('请输入申购金额')
+      }
+      if (!form.shares || Number(form.shares) <= 0) {
+        return ElMessage.warning(isFundSell.value ? '请输入赎回份额' : '请输入确认份额')
+      }
+      if (!form.price || Number(form.price) <= 0) return ElMessage.warning('请输入确认净值')
     }
-    if (!form.shares || Number(form.shares) <= 0) {
-      return ElMessage.warning(isFundSell.value ? '请输入赎回份额' : '请输入确认份额')
-    }
-    if (!form.price || Number(form.price) <= 0) return ElMessage.warning('请输入确认净值')
   } else {
     if (!form.shares || Number(form.shares) <= 0) return ElMessage.warning('请输入数量')
     if (!form.price || Number(form.price) <= 0)
@@ -557,22 +580,33 @@ async function submit() {
   }
   submitting.value = true
   try {
+    // 备注处理：0 元跳过标记记录
+    // - skipKeep（原样保存）：保留「本期未申购（跳过）」前缀，金额类字段强制归零
+    // - skipFilled（补录真实申购）：剥离「本期未申购（跳过）」前缀，转为普通备注
+    let note = form.note.trim()
+    if (isSkipRecord.value) {
+      if (skipKeep) {
+        note = note.indexOf(SIP_SKIP_NOTE) === 0 ? note : SIP_SKIP_NOTE + (note ? ' · ' + note : '')
+      } else {
+        note = note.indexOf(SIP_SKIP_NOTE) === 0 ? note.slice(SIP_SKIP_NOTE.length).replace(/^[\s·]+/, '') : note
+      }
+    }
     const payload = {
       date: form.date,
       market: form.market,
       code,
       name: form.name.trim(),
       type: t,
-      shares: t === 'div' ? 0 : Number(form.shares) || 0,
-      price: t === 'div' || t === 'gift' ? 0 : Number(form.price) || 0,
-      fee: Number(form.fee) || 0,
+      shares: skipKeep ? 0 : t === 'div' ? 0 : Number(form.shares) || 0,
+      price: skipKeep ? 0 : t === 'div' || t === 'gift' ? 0 : Number(form.price) || 0,
+      fee: skipKeep ? 0 : Number(form.fee) || 0,
       // 场外基金无印花税；amount 仅分红语义，基金申购赎回恒为 0
-      tax: fund ? 0 : Number(form.tax) || 0,
-      amount: t === 'div' ? Number(form.amount) || 0 : 0,
+      tax: skipKeep ? 0 : fund ? 0 : Number(form.tax) || 0,
+      amount: skipKeep ? 0 : t === 'div' ? Number(form.amount) || 0 : 0,
       // 场外基金申购的实付金额：按金额录入时存用户输入的金额（份额截断会让 shares×price+fee 对不上），
       // 按份额录入时存等效实付额；赎回/其它类型恒为 0
-      pay_amount: fund && isFundBuy.value ? fundPaidAmount() : 0,
-      note: form.note.trim(),
+      pay_amount: skipKeep ? 0 : fund && isFundBuy.value ? fundPaidAmount() : 0,
+      note,
       no_cash: chargeCash.value ? 0 : 1,
       tag: Array.isArray(form.tag) ? [...form.tag] : [],
       purpose: form.purpose || '',
@@ -719,6 +753,9 @@ function reset() {
         <div class="muted fund-hint">
           场外基金按<b>确认净值</b>成交（T+2）：申购可按金额录入，自动折算确认份额；赎回按份额录入，自动折算到账金额。申购份额按行业惯例<b>截断</b>到 2 位小数。
           <template v-if="isInitialRecord">（建仓记录按<b>份额</b>记录）</template>
+        </div>
+        <div v-if="isSkipRecord" class="skip-record-hint">
+          该记录是 0 元「{{ SIP_SKIP_NOTE }}」标记：直接保存仍记为未申购；若本期实际已扣款，请补填申购金额与确认净值，将转为正常申购记录。
         </div>
         <el-form-item v-if="isFundBuy && !isInitialRecord" label="申购方式">
           <el-radio-group v-model="fundMode" @change="onFundModeChange">
@@ -889,6 +926,16 @@ function reset() {
 .amount-preview b {
   color: var(--primary);
   font-size: 16px;
+}
+/* 0 元「本期未申购（跳过）」标记记录的编辑提示 */
+.skip-record-hint {
+  background: #fef6e7;
+  color: #92400e;
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  font-size: 12.5px;
+  line-height: 1.6;
 }
 .lookup-error {
   color: #e63946;

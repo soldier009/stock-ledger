@@ -54,7 +54,11 @@ const rate = computed(() => {
   return s.rate === undefined || s.rate === null ? Number(settings.fundFee.buy) || 0 : Number(s.rate)
 })
 const weekdayText = computed(() => (form.date ? dayjs(form.date).format('dddd') : ''))
-const amountValue = computed(() => Number(form.amount) || 0)
+// 金额是否已被显式填写（区分「空」与「显式填 0」）
+const amountFilled = computed(() => form.amount !== null && form.amount !== undefined && form.amount !== '')
+const amountValue = computed(() => (amountFilled.value ? Number(form.amount) || 0 : 0))
+// 是否为「本期未申购」（显式填 0）
+const skipMode = computed(() => amountFilled.value && amountValue.value === 0)
 // 预计份额：按当前净值预演（外扣法，与落库口径一致）
 const previewShares = computed(() => {
   const n = Number(navInfo.value?.nav) || 0
@@ -114,6 +118,10 @@ function pickAmount(v) {
 async function saveAsTemplate() {
   const s = src.value
   if (!s || !s.code) return
+  if (skipMode.value) {
+    ElMessage.warning('本期未申购的 0 元金额不能存为模板')
+    return
+  }
   await settings.saveLastFundBatch([
     { code: s.code, name: s.name || '', amount: amountValue.value, rate: rate.value }
   ])
@@ -123,8 +131,12 @@ async function saveAsTemplate() {
 async function submit() {
   const s = src.value
   if (!s) return
-  if (!(amountValue.value > 0)) {
-    ElMessage.warning('申购金额需大于 0')
+  if (!amountFilled.value) {
+    ElMessage.warning('请填写申购金额')
+    return
+  }
+  if (amountValue.value < 0) {
+    ElMessage.warning('申购金额不能为负数')
     return
   }
   submitting.value = true
@@ -142,7 +154,7 @@ async function submit() {
       else ElMessage.error(r.message || '记录失败')
       return
     }
-    ElMessage.success(r.message)
+    ElMessage.success(r.message || (r.skipped ? '已记为本期未申购' : '记录成功'))
     visible.value = false
     emit('saved')
   } catch (e) {
@@ -182,6 +194,10 @@ async function submit() {
         />
         <div class="qr-quick">
           <span v-for="v in QUICK_AMOUNTS" :key="v" class="qr-chip" @click="pickAmount(v)">{{ v.toLocaleString() }}</span>
+        </div>
+        <div class="qr-hint">
+          若本期实际未申购，金额填 0 即可保存（会记为「本期未申购」标记，不影响持仓与盈亏）；
+          留空不填则不会保存。
         </div>
       </div>
 
@@ -244,7 +260,8 @@ async function submit() {
     <template #footer>
       <div class="row between" style="align-items: center">
         <span class="muted" style="font-size: 12px; flex: 1">
-          预计份额 ≈ {{ previewShares ? fmtNum(previewShares, 2) : '—' }}
+          <template v-if="skipMode">本期未申购（金额 0）</template>
+          <template v-else>预计份额 ≈ {{ previewShares ? fmtNum(previewShares, 2) : '—' }}</template>
         </span>
         <el-button size="small" text @click="saveAsTemplate">存为模板</el-button>
         <el-button @click="visible = false">取消</el-button>

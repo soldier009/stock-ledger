@@ -7,6 +7,7 @@ import { useSettingsStore } from '../stores/settings'
 import { fmtNum, fmtShares, typeLabel, marketLabel, pnlClass } from '../utils/format'
 import { rangeBounds, inRange, rangeLabel } from '../utils/dateRange'
 import { matchTrade, matchFlow, normKeyword } from '../utils/search'
+import { SIP_SKIP_NOTE } from '../services/sip'
 import TradeForm from '../components/TradeForm.vue'
 import CashForm from '../components/CashForm.vue'
 
@@ -228,6 +229,11 @@ function typeClass(t) {
   return { buy: 'tag-buy', sell: 'tag-sell', div: 'tag-div', gift: 'tag-gift', rights: 'tag-rights', win: 'tag-win' }[t.type] || ''
 }
 
+/** 是否为「本期未申购（跳过）」的 0 元定投记录 */
+function isSkipTrade(t) {
+  return !!(t && t.note && String(t.note).indexOf(SIP_SKIP_NOTE) === 0)
+}
+
 function openEdit(t) {
   editingTrade.value = t
   tradeVisible.value = true
@@ -362,6 +368,7 @@ async function delCash(c) {
               <span class="type-badge" :class="typeClass(t)">{{ typeLabel(t.type, t.market) }}</span>
               <span class="t-name" @click="router.push(`/stock/${t.market}/${t.code}`)">{{ t.name || t.code }}</span>
               <span v-if="t.sip_period" class="plan-tag">第 {{ t.sip_period }} 期</span>
+              <span v-if="isSkipTrade(t)" class="skip-tag">未申购</span>
               <el-tag size="small" effect="plain" type="success">{{ marketLabel(t.market) }}</el-tag>
               <el-tag v-if="t.broker" size="small" effect="plain" type="warning">{{ t.broker }}</el-tag>
             </div>
@@ -378,13 +385,16 @@ async function delCash(c) {
               <template v-else-if="t.type === 'gift'">
                 送股 {{ fmtShares(t.shares, t.market) }} 股
               </template>
+              <template v-else-if="isSkipTrade(t)">
+                {{ t.code }} · 本期未申购，未扣款、未产生份额
+              </template>
               <template v-else>
                 {{ t.code }} · {{ fmtShares(t.shares, t.market) }}{{ t.market === 'O' ? ' 份' : ' 股' }} × {{ fmtNum(t.price, t.market === 'O' ? 4 : 3) }}
                 <span v-if="t.fee || t.tax" class="muted">
                   （费 ¥{{ fmtNum(t.fee, 2) }} · 税 ¥{{ fmtNum(t.tax, 2) }}）
                 </span>
               </template>
-              <span v-if="t.note" style="margin-left: 8px">{{ t.note }}</span>
+              <span v-if="t.note" :class="isSkipTrade(t) ? 'skip-note' : ''" style="margin-left: 8px">{{ t.note }}</span>
               <div v-if="t.type === 'sell' && realizedByTrade.has(t.id)" class="realized-line">
                 已实现盈亏
                 <span class="num" :class="pnlClass(realizedByTrade.get(t.id))">
@@ -393,7 +403,8 @@ async function delCash(c) {
               </div>
             </div>
             <div class="col-end">
-              <div class="num t-amount" v-if="tradeAmount(t) !== null">
+              <div class="muted t-amount skip-amount" v-if="isSkipTrade(t)">未扣款</div>
+              <div class="num t-amount" v-else-if="tradeAmount(t) !== null">
                 ¥{{ fmtNum(tradeAmount(t), 2) }}
               </div>
               <div class="muted t-date">{{ shortDate(t.date) }}</div>
@@ -637,6 +648,23 @@ async function delCash(c) {
   padding: 2px 6px;
   margin-left: 6px;
   font-weight: 600;
+}
+/* 本期未申购（0 元跳过）标记 */
+.skip-tag {
+  font-size: 10.5px;
+  color: #92400e;
+  background: #fef6e7;
+  border-radius: 5px;
+  padding: 2px 6px;
+  margin-left: 6px;
+  font-weight: 600;
+}
+.skip-note {
+  color: #92400e;
+}
+.skip-amount {
+  font-weight: 500;
+  font-size: 12.5px;
 }
 .t-detail {
   margin-top: 8px;
